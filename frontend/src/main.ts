@@ -62,7 +62,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="list-heading"><span>ГОРОД / МЕСТО</span><span>МЕСТНОЕ ВРЕМЯ</span></div>
       <div id="city-list" class="city-list"></div>
       <div id="empty" class="empty" hidden>Ничего не найдено.<br/><span>Попробуйте другое название.</span></div>
-      <div class="world-settings"><section class="interaction-settings"><label for="reaction-speed">Скорость реакции <output id="reaction-value">0.55</output></label><input id="reaction-speed" type="range" min="0.2" max="1.5" step="0.05" value="0.55"/><label><input id="keep-awake" type="checkbox" checked/> Не гасить экран</label></section>
+      <div class="world-settings"><section class="interaction-settings"><label for="reaction-speed">Скорость реакции <output id="reaction-value">1.15</output></label><input id="reaction-speed" type="range" min="0.2" max="1.5" step="0.05" value="1.15"/><label><input id="keep-awake" type="checkbox" checked/> Не гасить экран</label></section>
       <details class="terrain-panel" open ${TERRAIN_ENABLED ? "" : "hidden"}>
         <summary>Рельеф Земли <span>NOAA ETOPO</span></summary>
         <div class="terrain-options">
@@ -442,7 +442,7 @@ void start();
 void import("./mobile");
 
 const reaction=element<HTMLInputElement>("reaction-speed");
-try {const saved=Number(localStorage.getItem("earthtime.reaction")||.55);if(saved>=.2&&saved<=1.5)reaction.value=String(saved);}catch{}
+try {const saved=Number(localStorage.getItem("earthtime.reaction")||1.15);if(saved>=.2&&saved<=1.5)reaction.value=String(saved);}catch{}
 const reactionChanged=()=>{element("reaction-value").textContent=reaction.value;globe?.setReactionSpeed(Number(reaction.value));try{localStorage.setItem("earthtime.reaction",reaction.value);}catch{}};
 reaction.addEventListener("input",reactionChanged);reactionChanged();
 element("sunlight-tool").addEventListener("click",()=>sunlightToggle.click());

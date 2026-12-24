@@ -79,7 +79,7 @@ export class Globe {
     "(prefers-reduced-motion: reduce)",
   ).matches;
   private selectedID = "istanbul";
-  private reactionSpeed = 0.55;
+  private reactionSpeed = 1.15;
   private labelsVisible = true;
   private active = true;
   private frame = 0;
@@ -128,7 +128,7 @@ export class Globe {
     this.controls.minPolarAngle = 0.1;
     this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.autoRotateSpeed = 0.35;
-    this.controls.rotateSpeed = 0.55;
+    this.controls.rotateSpeed = 1.15;
     this.controls.addEventListener("start", () => { this.focusAnimation=undefined; });
 
     const placeholder = new THREE.DataTexture(

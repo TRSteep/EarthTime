@@ -34,9 +34,9 @@ if (!(Test-Path $key)) {
 }
 try {
  $env:EARTHTIME_KEY_PASSWORD=[IO.File]::ReadAllText($secret)
- $apk=Join-Path $root 'build/android/EarthTime-Android-1.1.2.apk'
+ $apk=Join-Path $root 'build/android/EarthTime-Android-1.1.3.apk'
  & "$tools/apksigner.bat" sign --ks $key --ks-key-alias earthtime --ks-pass env:EARTHTIME_KEY_PASSWORD --out $apk "$out/aligned.apk"; Check
  & "$tools/apksigner.bat" verify --verbose $apk; Check
  $hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
- "$hash  EarthTime-Android-1.1.2.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
+ "$hash  EarthTime-Android-1.1.3.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
 } finally { $env:EARTHTIME_KEY_PASSWORD=$null }

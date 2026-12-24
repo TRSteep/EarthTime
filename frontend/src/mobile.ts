@@ -3,8 +3,8 @@ import "./mobile.css";
 const mobile = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 if (mobile) {
   if (location.hostname === "app.earthtime.local") {
-    document.querySelector(".version")!.textContent = "Android 1.1.2";
-    document.title = "EarthTime Android 1.1.2";
+    document.querySelector(".version")!.textContent = "Android 1.1.3";
+    document.title = "EarthTime Android 1.1.3";
   }
   document.documentElement.classList.add("phone");
   const nav = document.createElement("nav");
