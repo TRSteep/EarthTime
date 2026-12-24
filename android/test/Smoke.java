@@ -8,6 +8,7 @@ import java.util.concurrent.*;
 
 public class Smoke extends Instrumentation {
  private WebView web;
+ private float[] labelPair;
  @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
  private String js(String code) throws Exception {
   CountDownLatch latch=new CountDownLatch(1); String[] value={null};
@@ -21,7 +22,8 @@ public class Smoke extends Instrumentation {
   MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[count];
   for(int i=0;i<count;i++) {
    props[i]=new MotionEvent.PointerProperties(); props[i].id=i; props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
-   coords[i]=new MotionEvent.PointerCoords(); coords[i].x=web.getWidth()*.5f+(i==0?-distance:distance); coords[i].y=web.getHeight()*.35f; coords[i].pressure=1; coords[i].size=1;
+   coords[i]=new MotionEvent.PointerCoords(); coords[i].x=web.getWidth()*.5f+(i==0?-distance:distance); coords[i].y=web.getHeight()*.35f; if(labelPair!=null){coords[i].x=labelPair[i*2]+(i==0?-1:1)*(distance-web.getWidth()*.1f);coords[i].y=labelPair[i*2+1];}
+   coords[i].pressure=1; coords[i].size=1;
   }
   MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,count,props,coords,0,0,1,1,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
   sendPointerSync(event); event.recycle();
@@ -38,6 +40,22 @@ public class Smoke extends Instrumentation {
    check("document.documentElement.classList.contains('phone')");
    check("document.documentElement.scrollWidth<=innerWidth");
    check("document.querySelector('canvas').width>0");
+   // Start the first finger on a live label, the second on canvas. This was
+   // absent from the original tests and used to split a single gesture.
+   js("window.__labelTouches=[];document.getElementById('globe').addEventListener('pointerdown',e=>window.__labelTouches.push(!!e.target.closest('.city-label')),{capture:true})");
+   org.json.JSONArray point=new org.json.JSONArray(js("(()=>{const b=[...document.querySelectorAll('.city-label:not([hidden])')][0];const r=b.getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()"));
+   int[] location=new int[2];runOnMainSync(()->web.getLocationOnScreen(location));
+   labelPair=new float[]{location[0]+(float)point.getDouble(0)*web.getWidth(),location[1]+(float)point.getDouble(1)*web.getHeight(),location[0]+20,location[1]+web.getHeight()*.32f};
+   String selectedBefore=js("document.getElementById('selected-name').textContent");
+   long labelDown=SystemClock.uptimeMillis();
+   multi(labelDown,MotionEvent.ACTION_DOWN,web.getWidth()*.1f,1);
+   multi(labelDown,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.1f,2);
+   for(int i=1;i<=8;i++){multi(labelDown,MotionEvent.ACTION_MOVE,web.getWidth()*(.1f+.002f*i),2);Thread.sleep(16);}
+   multi(labelDown,MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.116f,2);
+   multi(labelDown,MotionEvent.ACTION_UP,web.getWidth()*.116f,1);
+   labelPair=null;
+   check("window.__labelTouches.length===2 && window.__labelTouches[0]===true");
+   if(!selectedBefore.equals(js("document.getElementById('selected-name').textContent")))throw new Exception("Label pinch selected a city");
    check("document.getElementById('sunlight').checked");
    check("document.getElementById('keep-awake').checked");
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
@@ -93,7 +111,7 @@ public class Smoke extends Instrumentation {
    check("document.documentElement.dataset.panel==='globe'");
    check("document.getElementById('clock-error').hidden");
    check("(()=>{const a=[...document.querySelectorAll('.globe-labels button:not([hidden])')].map(e=>e.getBoundingClientRect());return a.every((r,i)=>a.slice(i+1).every(s=>r.right<=s.left||s.right<=r.left||r.bottom<=s.top||s.bottom<=r.top));})()");
-   result.putString("stream","PASS: offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
+   result.putString("stream","PASS: label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception e) { result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result); }
  }

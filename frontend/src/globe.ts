@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import {GlobeControls} from "./globe-controls";
 import type { CityTime } from "./backend";
 import { sunPosition, toXYZ } from "./geo";
 import {
@@ -117,7 +118,8 @@ export class Globe {
     this.labelLayer.className = "globe-labels";
     this.host.append(this.labelLayer);
     this.camera.position.set(...toXYZ(25, 25, matchMedia("(pointer: coarse)").matches ? 7.5 : 4.3));
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // The shared surface receives touches starting on labels as well as canvas.
+    this.controls = new GlobeControls(this.camera, this.host);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
@@ -292,19 +294,22 @@ export class Globe {
         "aria-label",
         `Показать ${city.kind === "reference" ? "опорную точку" : "город"} ${city.name}`,
       );
-      label.addEventListener("click", () => onSelect(city.id));
+      // Pointer taps are selected by the shared gesture handler below. Keep
+      // native click for keyboard/accessibility activation only.
+      label.addEventListener("click", event => {if(event.detail===0) onSelect(city.id);});
       this.labelLayer.append(label);
       this.markers.push({ city, position, dot, ring, label });
     }
 
-    const pointers=new Map<number,{x:number;y:number}>();
+    const pointers=new Map<number,{x:number;y:number;city?:string}>();
     let gesture=false;
-    this.renderer.domElement.addEventListener("pointerdown",e=>{if(!pointers.size)gesture=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size>1)gesture=true;});
-    this.renderer.domElement.addEventListener("pointermove",e=>{const p=pointers.get(e.pointerId);if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>8)gesture=true;});
-    this.renderer.domElement.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);gesture=true;});
-    this.renderer.domElement.addEventListener("pointerup",e=>{
+    this.host.addEventListener("pointerdown",e=>{if(!pointers.size)gesture=false;const label=(e.target as Element).closest<HTMLElement>(".city-label");pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,city:label?.dataset.city});this.host.setPointerCapture(e.pointerId);if(pointers.size>1)gesture=true;});
+    this.host.addEventListener("pointermove",e=>{const p=pointers.get(e.pointerId);if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>8)gesture=true;});
+    this.host.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);gesture=true;});
+    this.host.addEventListener("pointerup",e=>{
       const start=pointers.get(e.pointerId);pointers.delete(e.pointerId);
       if(!start||gesture||pointers.size)return;
+      if(start.city){onSelect(start.city);return;}
       const r=this.renderer.domElement.getBoundingClientRect();
       const hits=this.markers.map(marker=>{const p=marker.position.clone().project(this.camera);return {marker,p,d:Math.hypot((p.x*.5+.5)*this.width-e.clientX+r.left,(-p.y*.5+.5)*this.height-e.clientY+r.top),front:marker.position.dot(this.camera.position.clone().sub(marker.position))>0};}).filter(h=>h.front&&h.p.z<1&&h.d<24).sort((a,b)=>a.d-b.d);
       if(hits[0])onSelect(hits[0].marker.city.id);
