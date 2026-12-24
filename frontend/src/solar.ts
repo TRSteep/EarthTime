@@ -29,7 +29,7 @@ export function readSolarSettings(
   now: Date,
 ): SolarSettings {
   const defaults: SolarSettings = {
-    enabled: false,
+    enabled: true,
     mode: "live",
     utc: now.toISOString().slice(0, 16),
   };
@@ -39,7 +39,7 @@ export function readSolarSettings(
     if (!saved || typeof saved !== "object") return defaults;
     const s = saved as Partial<SolarSettings>;
     return {
-      enabled: s.enabled === true,
+      enabled: typeof s.enabled === "boolean" ? s.enabled : defaults.enabled,
       mode:
         s.mode === "custom" && typeof s.utc === "string" && parseSolarUTC(s.utc)
           ? "custom"

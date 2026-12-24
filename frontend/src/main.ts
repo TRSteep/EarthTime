@@ -50,7 +50,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="tools" role="toolbar" aria-label="Управление глобусом">
         <button id="rotate" type="button" aria-pressed="false" title="Автовращение">${icon("rotate")}<span>Вращение</span></button>
         <button id="labels" type="button" aria-pressed="true" title="Подписи городов">${icon("labels")}<span>Подписи</span></button>
-        <span class="tool-divider"></span>
+        <button id="sunlight-tool" type="button" aria-pressed="true" title="День и ночь">☀<span>День/ночь</span></button><button id="fullscreen-tool" type="button" aria-pressed="false" title="Во весь экран">⛶<span>Экран</span></button><span class="tool-divider"></span>
         <button id="reset" type="button" title="Исходный вид" aria-label="Исходный вид">${icon("home")}</button>
       </div>
       <footer class="view-footer"><span>ПЕРЕТАЩИТЕ ДЛЯ ВРАЩЕНИЯ <span class="footer-dot">·</span> КОЛЕСО ДЛЯ МАСШТАБА</span><span>${TERRAIN_ENABLED ? "РЕЛЬЕФ NOAA ETOPO 2022 · " : ""}ТЕКСТУРЫ NASA / SOLAR SYSTEM SCOPE</span></footer>
@@ -61,7 +61,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       <div class="list-heading"><span>ГОРОД / МЕСТО</span><span>МЕСТНОЕ ВРЕМЯ</span></div>
       <div id="city-list" class="city-list"></div>
       <div id="empty" class="empty" hidden>Ничего не найдено.<br/><span>Попробуйте другое название.</span></div>
-      <div class="world-settings">
+      <div class="world-settings"><section class="interaction-settings"><label for="reaction-speed">Скорость реакции <output id="reaction-value">0.55</output></label><input id="reaction-speed" type="range" min="0.2" max="1.5" step="0.05" value="0.55"/><label><input id="keep-awake" type="checkbox" checked/> Не гасить экран</label></section>
       <details class="terrain-panel" open ${TERRAIN_ENABLED ? "" : "hidden"}>
         <summary>Рельеф Земли <span>NOAA ETOPO</span></summary>
         <div class="terrain-options">
@@ -265,6 +265,7 @@ function updateClocks(): void {
 }
 
 function updateSunlight(): void {
+  element("sunlight-tool").setAttribute("aria-pressed",String(solar.enabled));
   element("solar-options").hidden = !solar.enabled;
   element("solar-custom").hidden = solar.mode !== "custom";
   const date = solarDate(solar, new Date(snapshot?.utc ?? Date.now()));
@@ -340,6 +341,7 @@ async function start(): Promise<void> {
         (rotating) =>
           element("rotate").setAttribute("aria-pressed", String(rotating)),
       );
+      globe.setReactionSpeed(Number(element<HTMLInputElement>("reaction-speed").value));
       globe.select(selectedID, selectedID !== "istanbul");
       globe.update(snapshot.cities);
       globe.setTerrain(terrain);
@@ -437,3 +439,9 @@ window.addEventListener("beforeunload", () => {
 });
 void start();
 void import("./mobile");
+
+const reaction=element<HTMLInputElement>("reaction-speed");
+try {const saved=Number(localStorage.getItem("earthtime.reaction")||.55);if(saved>=.2&&saved<=1.5)reaction.value=String(saved);}catch{}
+const reactionChanged=()=>{element("reaction-value").textContent=reaction.value;globe?.setReactionSpeed(Number(reaction.value));try{localStorage.setItem("earthtime.reaction",reaction.value);}catch{}};
+reaction.addEventListener("input",reactionChanged);reactionChanged();
+element("sunlight-tool").addEventListener("click",()=>sunlightToggle.click());

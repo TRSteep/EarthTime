@@ -38,6 +38,10 @@ public class Smoke extends Instrumentation {
    check("document.documentElement.classList.contains('phone')");
    check("document.documentElement.scrollWidth<=innerWidth");
    check("document.querySelector('canvas').width>0");
+   check("document.getElementById('sunlight').checked");
+   check("document.getElementById('keep-awake').checked");
+   if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
+   check("(document.getElementById('rotate').click(),document.getElementById('rotate').getAttribute('aria-pressed')==='true')");
    check("[...document.querySelectorAll('.phone-nav button')].every(b=>b.getBoundingClientRect().height>=48)");
    // Real touch input through Android's input dispatcher, rather than DOM events.
    int width=web.getWidth(), height=web.getHeight();
@@ -53,19 +57,40 @@ public class Smoke extends Instrumentation {
    for(int i=1;i<=12;i++) { multi(down,MotionEvent.ACTION_MOVE,width*(.1f+.008f*i),2);Thread.sleep(16); }
    multi(down,MotionEvent.ACTION_POINTER_UP | (1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),width*.196f,2);
    multi(down,MotionEvent.ACTION_UP,width*.196f,1);
-   check("document.querySelectorAll('.city-row').length===56");
+   for(int cycle=0;cycle<8;cycle++) {
+    down=SystemClock.uptimeMillis();multi(down,MotionEvent.ACTION_DOWN,width*.1f,1);
+    multi(down,MotionEvent.ACTION_POINTER_DOWN | (1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),width*.1f,2);
+    for(int i=1;i<=8;i++){multi(down,MotionEvent.ACTION_MOVE,width*(.1f+.008f*i),2);Thread.sleep(16);}
+    multi(down,MotionEvent.ACTION_POINTER_UP | (1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),width*.164f,2);
+    multi(down,MotionEvent.ACTION_UP,width*.164f,1);
+   }
+   Thread.sleep(500);
+   check("document.getElementById('rotate').getAttribute('aria-pressed')==='true'");
+   if(!"true".equals(js("visualViewport.scale===1 && document.documentElement.scrollWidth<=innerWidth"))) throw new Exception("Viewport: "+js("JSON.stringify({scale:visualViewport.scale,w:innerWidth,sw:document.documentElement.scrollWidth,dpr:devicePixelRatio})"));
+   check("(document.getElementById('fullscreen-tool').click(),document.documentElement.classList.contains('immersive'))");
+   check("getComputedStyle(document.querySelector('.masthead')).display==='none' && getComputedStyle(document.querySelector('.phone-nav')).display==='none'");
+   sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(500);
+   check("!document.documentElement.classList.contains('immersive')");
+   check("document.querySelectorAll('.city-row').length===57");
+   check("document.getElementById('city-list').innerText.includes('Уфа')");
    String before=js("document.getElementById('utc-time').textContent"); Thread.sleep(2100);
    if(before.equals(js("document.getElementById('utc-time').textContent"))) throw new Exception("Clock stopped");
    check("(document.querySelector('[data-panel=cities]').click(),document.documentElement.dataset.panel==='cities')");
    check("(document.querySelector('.city-row').click(),document.documentElement.dataset.panel==='globe')");
    check("(document.querySelector('[data-panel=settings]').click(),document.documentElement.dataset.panel==='settings')");
-   check("(document.getElementById('sunlight').click(),!document.getElementById('solar-options').hidden)");
+   check("(document.getElementById('sunlight-tool').click(),!document.getElementById('sunlight').checked && document.getElementById('sunlight-tool').getAttribute('aria-pressed')==='false')");
+   check("(document.getElementById('sunlight-tool').click(),!document.getElementById('solar-options').hidden)");
+   check("(document.getElementById('reaction-speed').value='0.3',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),localStorage.getItem('earthtime.reaction')==='0.3')");
+   check("(document.getElementById('keep-awake').click(),!document.getElementById('keep-awake').checked)");
+   Thread.sleep(300);
+   if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0) throw new Exception("Keep awake disable failed");
    check("(document.getElementById('terrain-bathymetry').click(),document.getElementById('terrain-bathymetry').checked)");
    check("!document.getElementById('terrain-detail').disabled");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); Thread.sleep(700);
    check("document.documentElement.dataset.panel==='globe'");
    check("document.getElementById('clock-error').hidden");
-   result.putString("stream","PASS: offline assets, WebGL, phone layout, 56 places, live clock, city selection, navigation, sunlight, bathymetry, back\n");
+   check("(()=>{const a=[...document.querySelectorAll('.globe-labels button:not([hidden])')].map(e=>e.getBoundingClientRect());return a.every((r,i)=>a.slice(i+1).every(s=>r.right<=s.left||s.right<=r.left||r.bottom<=s.top||s.bottom<=r.top));})()");
+   result.putString("stream","PASS: offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception e) { result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result); }
  }

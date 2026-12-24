@@ -24,3 +24,17 @@
 .phone-nav button { flex: 1; border: 0; background: transparent; color: #b0c4ce; font: inherit; }
 .phone-nav button[aria-pressed="true"] { color: #87efdf; background: #16333c; }
 @media (max-height: 500px) { .phone .selected-city { bottom: 72px; } .phone .selected-date, .phone .coordinates, .phone .elevation { display: none; } .phone .selected-time { font-size: 28px; } }
+
+.phone body { touch-action: manipulation; }
+.phone .tools { gap: 2px; padding: 6px; }
+.phone .tools button { min-width: 44px; padding: 4px 8px; }
+.phone .tools .tool-divider { display:none; }
+.phone .tools button span { display:none; }
+.phone.immersive .masthead, .phone.immersive .phone-nav { display:none; }
+.phone.immersive .observatory { height:100dvh; }
+.interaction-settings { display:grid; gap:12px; padding:16px 0; }
+.interaction-settings label { display:flex; align-items:center; gap:12px; }
+.interaction-settings input[type=range] { width:100%; }
+
+.phone.immersive .selected-city, .phone.immersive .tools button:not(#fullscreen-tool) { display:none; }
+.phone.immersive .tools { left:auto; right:12px; bottom:12px; width:auto; }

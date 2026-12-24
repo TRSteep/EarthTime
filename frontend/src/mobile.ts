@@ -3,8 +3,8 @@ import "./mobile.css";
 const mobile = matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 if (mobile) {
   if (location.hostname === "app.earthtime.local") {
-    document.querySelector(".version")!.textContent = "Android 1.0.0";
-    document.title = "EarthTime Android 1.0.0";
+    document.querySelector(".version")!.textContent = "Android 1.1.0";
+    document.title = "EarthTime Android 1.1.0";
   }
   document.documentElement.classList.add("phone");
   const nav = document.createElement("nav");
@@ -18,6 +18,15 @@ if (mobile) {
     if (panel !== "cities") (document.activeElement as HTMLElement)?.blur();
     window.dispatchEvent(new Event("resize"));
   };
+  const native=(window as Window & {EarthTimeAndroid?:{keepAwake(value:boolean):void;fullscreen(value:boolean):void}}).EarthTimeAndroid;
+  const awake=document.getElementById("keep-awake") as HTMLInputElement;
+  try {awake.checked=localStorage.getItem("earthtime.awake")!=="false";}catch{}
+  const applyAwake=()=>{native?.keepAwake(awake.checked);try{localStorage.setItem("earthtime.awake",String(awake.checked));}catch{}};
+  awake.addEventListener("change",applyAwake);applyAwake();
+  const fullscreen=document.getElementById("fullscreen-tool")!;
+  const setFullscreen=(value:boolean)=>{document.documentElement.classList.toggle("immersive",value);fullscreen.setAttribute("aria-pressed",String(value));native?.fullscreen(value);window.dispatchEvent(new Event("resize"));};
+  fullscreen.addEventListener("click",()=>setFullscreen(!document.documentElement.classList.contains("immersive")));
+  document.addEventListener("touchmove",event=>{if(event.touches.length>1)event.preventDefault();},{passive:false});
   show("globe");
   nav.addEventListener("click", event => {
     const button = (event.target as HTMLElement).closest("button");
@@ -27,6 +36,7 @@ if (mobile) {
     if ((event.target as HTMLElement).closest(".city-row")) show("globe");
   });
   (window as Window & {earthTimeBack?: () => boolean}).earthTimeBack = () => {
+    if(document.documentElement.classList.contains("immersive")){setFullscreen(false);return true;}
     if (document.documentElement.dataset.panel === "globe") return false;
     show("globe"); return true;
   };

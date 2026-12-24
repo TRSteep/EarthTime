@@ -1,4 +1,5 @@
 [
+  {"id":"ufa","name":"Уфа","country":"Россия","lat":54.7355,"lon":55.9919,"timezone":"Asia/Yekaterinburg"},
   {"id":"baker-island","name":"Остров Бейкер","country":"США","lat":0.1947,"lon":-176.4794,"timezone":"Etc/GMT+12","kind":"reference"},
   {"id":"pago-pago","name":"Паго-Паго","country":"Американское Самоа","lat":-14.2756,"lon":-170.702,"timezone":"Pacific/Pago_Pago"},
   {"id":"honolulu","name":"Гонолулу","country":"США","lat":21.3069,"lon":-157.8583,"timezone":"Pacific/Honolulu"},

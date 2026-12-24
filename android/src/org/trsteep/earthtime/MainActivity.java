@@ -23,6 +23,19 @@ public final class MainActivity extends Activity {
         setContentView(root);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setSupportZoom(false);
+        web.getSettings().setBuiltInZoomControls(false);
+        web.getSettings().setDisplayZoomControls(false);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void keepAwake(boolean enabled) { runOnUiThread(() -> {
+                if(enabled) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }); }
+            @JavascriptInterface public void fullscreen(boolean enabled) { runOnUiThread(() -> {
+                getWindow().getDecorView().setSystemUiVisibility(enabled ? 5894 : 0);
+            }); }
+        }, "EarthTimeAndroid");
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setMediaPlaybackRequiresUserGesture(true);

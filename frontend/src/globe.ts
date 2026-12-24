@@ -67,6 +67,7 @@ export class Globe {
   private readonly ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
   private readonly labelLayer = document.createElement("div");
   private readonly markers: Marker[] = [];
+  private labelSizes = new WeakMap<HTMLElement, {w:number; h:number}>();
   private readonly observer: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private readonly screen = new THREE.Vector3();
@@ -123,7 +124,8 @@ export class Globe {
     this.controls.minPolarAngle = 0.1;
     this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.autoRotateSpeed = 0.35;
-    this.controls.addEventListener("start", () => this.setAutoRotate(false));
+    this.controls.rotateSpeed = 0.55;
+    this.controls.addEventListener("start", () => { this.focusAnimation=undefined; });
 
     const placeholder = new THREE.DataTexture(
       new Uint8Array([30, 70, 95, 255]),
@@ -293,35 +295,17 @@ export class Globe {
       this.markers.push({ city, position, dot, ring, label });
     }
 
-    let pointerStart = { x: 0, y: 0 };
-    this.renderer.domElement.addEventListener("pointerdown", (event) => {
-      pointerStart = { x: event.clientX, y: event.clientY };
-    });
-    this.renderer.domElement.addEventListener("pointerup", (event) => {
-      if (
-        Math.hypot(
-          event.clientX - pointerStart.x,
-          event.clientY - pointerStart.y,
-        ) > 5
-      )
-        return;
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      this.raycaster.setFromCamera(
-        new THREE.Vector2(
-          ((event.clientX - rect.left) / rect.width) * 2 - 1,
-          (-(event.clientY - rect.top) / rect.height) * 2 + 1,
-        ),
-        this.camera,
-      );
-      const hit = this.raycaster.intersectObjects(
-        this.markers.map((marker) => marker.dot),
-      )[0];
-      if (!hit) return;
-      const surface = this.raycaster.intersectObjects(
-        this.ocean.visible ? [this.earth, this.ocean] : [this.earth],
-      )[0];
-      if (hit && (!surface || hit.distance < surface.distance))
-        onSelect(hit.object.userData.cityID as string);
+    const pointers=new Map<number,{x:number;y:number}>();
+    let gesture=false;
+    this.renderer.domElement.addEventListener("pointerdown",e=>{if(!pointers.size)gesture=false;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size>1)gesture=true;});
+    this.renderer.domElement.addEventListener("pointermove",e=>{const p=pointers.get(e.pointerId);if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>8)gesture=true;});
+    this.renderer.domElement.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);gesture=true;});
+    this.renderer.domElement.addEventListener("pointerup",e=>{
+      const start=pointers.get(e.pointerId);pointers.delete(e.pointerId);
+      if(!start||gesture||pointers.size)return;
+      const r=this.renderer.domElement.getBoundingClientRect();
+      const hits=this.markers.map(marker=>{const p=marker.position.clone().project(this.camera);return {marker,p,d:Math.hypot((p.x*.5+.5)*this.width-e.clientX+r.left,(-p.y*.5+.5)*this.height-e.clientY+r.top),front:marker.position.dot(this.camera.position.clone().sub(marker.position))>0};}).filter(h=>h.front&&h.p.z<1&&h.d<24).sort((a,b)=>a.d-b.d);
+      if(hits[0])onSelect(hits[0].marker.city.id);
     });
     this.renderer.domElement.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
@@ -347,6 +331,16 @@ export class Globe {
       TERRAIN_ENABLED ? loadHeightField() : Promise.resolve(undefined),
     ]);
     for (const texture of [day, night, clouds]) {
+      // Keep decoded 8K sources out of the phone GPU: three mipmapped layers
+      // otherwise consume hundreds of MB and can trigger WebView context loss.
+      if (matchMedia("(pointer: coarse)").matches && texture.image.width > 4096) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 4096;
+        canvas.height = Math.round(texture.image.height * 4096 / texture.image.width);
+        canvas.getContext("2d")!.drawImage(texture.image, 0, 0, canvas.width, canvas.height);
+        (texture.source as {data: CanvasImageSource}).data = canvas;
+        texture.needsUpdate = true;
+      }
       texture.colorSpace =
         texture === clouds ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       texture.anisotropy = Math.min(
@@ -468,6 +462,8 @@ export class Globe {
     this.onRotateChange(enabled);
   }
 
+  setReactionSpeed(speed:number):void { this.controls.rotateSpeed=speed;this.controls.zoomSpeed=Math.max(.3,speed); }
+
   setLabels(visible: boolean): void {
     this.labelsVisible = visible;
   }
@@ -528,6 +524,7 @@ export class Globe {
   }
 
   private resize(): void {
+    this.labelSizes = new WeakMap();
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     if (!this.width || !this.height) return;
@@ -622,38 +619,21 @@ export class Globe {
   };
 
   private positionLabels(): void {
-    const occupied: { x: number; y: number }[] = [];
-    const ordered = [...this.markers].sort(
-      (a, b) =>
-        Number(b.city.id === this.selectedID) -
-        Number(a.city.id === this.selectedID),
-    );
-    for (const marker of ordered) {
-      this.towardCamera.copy(this.camera.position).sub(marker.position);
-      const front = marker.position.dot(this.towardCamera) > 0.08;
-      this.screen.copy(marker.position).project(this.camera);
-      const x = (this.screen.x * 0.5 + 0.5) * this.width + 12;
-      const y = (-this.screen.y * 0.5 + 0.5) * this.height - 42;
-      const overlapsTitle = x < 400 && y < 210;
-      const overlapsClock = x < 250 && y > this.height - 340;
-      const visible =
-        this.labelsVisible &&
-        front &&
-        this.screen.z < 1 &&
-        x > 0 &&
-        x < this.width - 128 &&
-        y > 85 &&
-        y < this.height - 100 &&
-        !overlapsTitle &&
-        !overlapsClock &&
-        !occupied.some(
-          (rect) => Math.abs(rect.x - x) < 136 && Math.abs(rect.y - y) < 54,
-        );
-      marker.label.hidden = !visible;
-      if (visible) {
-        marker.label.style.transform = `translate(${x}px, ${y}px)`;
-        occupied.push({ x, y });
-      }
+    type Rect={x:number;y:number;w:number;h:number};
+    const occupied:Rect[]=[];
+    const candidates=this.markers.map(marker=>{const p=marker.position.clone().project(this.camera);return {marker,p,d:p.x*p.x+p.y*p.y};}).sort((a,b)=>a.d-b.d);
+    const host=this.host.getBoundingClientRect();
+    const obstacles=[...document.querySelectorAll<HTMLElement>(".masthead,.selected-city,.tools,.intro")].filter(el=>el.getClientRects().length&&getComputedStyle(el).display!=="none").map(el=>{const r=el.getBoundingClientRect();return {x:r.left-host.left,y:r.top-host.top,w:r.width,h:r.height};});
+    const overlaps=(a:Rect,b:Rect)=>a.x<b.x+b.w+4&&a.x+a.w+4>b.x&&a.y<b.y+b.h+4&&a.y+a.h+4>b.y;
+    for(const {marker,p} of candidates){
+      let size=this.labelSizes.get(marker.label);
+      if(!size){marker.label.hidden=false;size={w:marker.label.offsetWidth,h:marker.label.offsetHeight};this.labelSizes.set(marker.label,size);}
+      const {w,h}=size;
+      const x=Math.max(0,Math.min(this.width-w,(p.x*.5+.5)*this.width+10)),y=Math.max(0,Math.min(this.height-h,(-p.y*.5+.5)*this.height-h/2));
+      const rect={x,y,w,h};
+      const visible=this.labelsVisible&&marker.position.dot(this.camera.position.clone().sub(marker.position))>0&&p.z<1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1&&![...occupied,...obstacles].some(other=>overlaps(rect,other));
+      marker.label.hidden=!visible;
+      if(visible){marker.label.style.transform=`translate(${x}px, ${y}px)`;occupied.push(rect);}
     }
   }
 }

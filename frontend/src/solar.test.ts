@@ -44,7 +44,7 @@ test("malformed or outdated preferences never break startup", () => {
     '{"mode":"custom","utc":"invalid"}',
   ]) {
     assert.deepEqual(readSolarSettings(value, now), {
-      enabled: false,
+      enabled: true,
       mode: "live",
       utc: "2026-10-25T15:30",
     });

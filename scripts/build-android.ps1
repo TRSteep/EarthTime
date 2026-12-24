@@ -20,7 +20,7 @@ Copy-Item frontend/dist/* "$out/assets/web" -Recurse -Force
 & "$JavaHome/bin/javac.exe" -source 8 -target 8 -classpath $jar -d "$out/classes" android/src/org/trsteep/earthtime/MainActivity.java; Check
 & "$JavaHome/bin/jar.exe" cf "$out/classes.jar" -C "$out/classes" .; Check
 & "$tools/d8.bat" --lib $jar --min-api 29 --output "$out/dex" "$out/classes.jar"; Check
-& "$tools/aapt.exe" package -f -M android/AndroidManifest.xml -I $jar -A "$out/assets" -F "$out/unsigned.apk"; Check
+& "$tools/aapt.exe" package -f -S android/res -M android/AndroidManifest.xml -I $jar -A "$out/assets" -F "$out/unsigned.apk"; Check
 Push-Location "$out/dex"
 try { & "$tools/aapt.exe" add "$out/unsigned.apk" classes.dex; Check } finally { Pop-Location }
 & "$tools/zipalign.exe" -f -p 4 "$out/unsigned.apk" "$out/aligned.apk"; Check
@@ -34,9 +34,9 @@ if (!(Test-Path $key)) {
 }
 try {
  $env:EARTHTIME_KEY_PASSWORD=[IO.File]::ReadAllText($secret)
- $apk=Join-Path $root 'build/android/EarthTime-Android-1.0.0.apk'
+ $apk=Join-Path $root 'build/android/EarthTime-Android-1.1.0.apk'
  & "$tools/apksigner.bat" sign --ks $key --ks-key-alias earthtime --ks-pass env:EARTHTIME_KEY_PASSWORD --out $apk "$out/aligned.apk"; Check
  & "$tools/apksigner.bat" verify --verbose $apk; Check
  $hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
- "$hash  EarthTime-Android-1.0.0.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
+ "$hash  EarthTime-Android-1.1.0.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
 } finally { $env:EARTHTIME_KEY_PASSWORD=$null }
