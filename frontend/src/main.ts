@@ -1,4 +1,5 @@
 import "./style.css";
+import {initialCity} from "./initial-city";
 import { getWorldState, type CityTime, type Snapshot } from "./backend";
 import { Globe } from "./globe";
 import { utcOffset } from "./geo";
@@ -146,11 +147,7 @@ function selectCity(id: string): void {
     row.setAttribute("aria-pressed", String(rowID === id));
   }
   rows.get(id)?.scrollIntoView({ block: "nearest" });
-  try {
-    localStorage.setItem("earthtime.city", id);
-  } catch {
-    /* Storage can be disabled by the host. */
-  }
+
 }
 
 function renderSelection(): void {
@@ -319,13 +316,10 @@ async function tick(): Promise<void> {
 async function start(): Promise<void> {
   try {
     snapshot = await getWorldState();
-    try {
-      const stored = localStorage.getItem("earthtime.city");
-      if (stored && snapshot.cities.some((city) => city.id === stored))
-        selectedID = stored;
-    } catch {
-      /* Use the default city if storage is unavailable. */
-    }
+    const phone=(window as Window & {EarthTimeAndroid?:{timezone():string;utcOffsetSeconds():number}}).EarthTimeAndroid;
+    const zone=phone?.timezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const offset=phone?.utcOffsetSeconds() ?? -new Date().getTimezoneOffset()*60;
+    selectedID=initialCity(snapshot.cities,zone,offset);
     createRows(snapshot.cities);
     updateClocks();
     filterCities();

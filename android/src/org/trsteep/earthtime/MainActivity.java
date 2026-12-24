@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
         web.getSettings().setDisplayZoomControls(false);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public String timezone() { return java.util.TimeZone.getDefault().getID(); }
+            @JavascriptInterface public int utcOffsetSeconds() { return java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000; }
             @JavascriptInterface public void keepAwake(boolean enabled) { runOnUiThread(() -> {
                 if(enabled) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

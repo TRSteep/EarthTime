@@ -57,6 +57,8 @@ public class Smoke extends Instrumentation {
    check("window.__labelTouches.length===2 && window.__labelTouches[0]===true");
    if(!selectedBefore.equals(js("document.getElementById('selected-name').textContent")))throw new Exception("Label pinch selected a city");
    check("document.getElementById('sunlight').checked");
+   check("document.getElementById('reaction-speed').value==='1.15'");
+   check("EarthTimeAndroid.timezone()!=='Asia/Yekaterinburg' || document.getElementById('selected-name').textContent==='Уфа'");
    check("document.getElementById('keep-awake').checked");
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
    check("(document.getElementById('rotate').click(),document.getElementById('rotate').getAttribute('aria-pressed')==='true')");
