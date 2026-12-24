@@ -1,5 +1,5 @@
 import "./style.css";
-import {initialCity} from "./initial-city";
+import { initialCity } from "./initial-city";
 import { getWorldState, type CityTime, type Snapshot } from "./backend";
 import { Globe } from "./globe";
 import { utcOffset } from "./geo";
@@ -16,7 +16,8 @@ import { TERRAIN_ENABLED } from "./build";
 const icons = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>',
   fullscreen: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
-  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/><circle cx="12" cy="10" r="3"/>',
+  phone:
+    '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/><circle cx="12" cy="10" r="3"/>',
   globe:
     '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
@@ -41,6 +42,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
       </header>
       <div class="intro"><div class="eyebrow">ОДНА ПЛАНЕТА · МНОГО РИТМОВ</div><h1>Мир в настоящем.</h1><p>Посмотрите, который час на другой стороне Земли.</p></div>
       <div id="load-status" class="load-status" role="status">Загружаем Землю…</div>
+      <div id="detail-status" class="detail-status" role="status" hidden>Уточняем изображение…</div>
       <div id="clock-error" class="clock-error" role="alert" hidden></div>
       <section class="selected-city" aria-label="Выбранный город">
         <div class="eyebrow">${icon("pin")} <span id="selected-kind">ВЫБРАННЫЙ ГОРОД</span></div>
@@ -151,7 +153,6 @@ function selectCity(id: string): void {
     row.setAttribute("aria-pressed", String(rowID === id));
   }
   rows.get(id)?.scrollIntoView({ block: "nearest" });
-
 }
 
 function renderSelection(): void {
@@ -267,7 +268,7 @@ function updateClocks(): void {
 }
 
 function updateSunlight(): void {
-  element("sunlight-tool").setAttribute("aria-pressed",String(solar.enabled));
+  element("sunlight-tool").setAttribute("aria-pressed", String(solar.enabled));
   element("solar-options").hidden = !solar.enabled;
   element("solar-custom").hidden = solar.mode !== "custom";
   const date = solarDate(solar, new Date(snapshot?.utc ?? Date.now()));
@@ -320,7 +321,7 @@ async function tick(): Promise<void> {
 async function start(): Promise<void> {
   try {
     snapshot = await getWorldState();
-    selectedID=phoneCity();
+    selectedID = phoneCity();
     createRows(snapshot.cities);
     updateClocks();
     filterCities();
@@ -337,18 +338,17 @@ async function start(): Promise<void> {
         (rotating) =>
           element("rotate").setAttribute("aria-pressed", String(rotating)),
       );
-      globe.setReactionSpeed(Number(element<HTMLInputElement>("reaction-speed").value));
+      globe.setReactionSpeed(
+        Number(element<HTMLInputElement>("reaction-speed").value),
+      );
       globe.select(selectedID, selectedID !== "istanbul");
       globe.update(snapshot.cities);
       globe.setTerrain(terrain);
       updateSunlight();
       await globe.loadAssets();
-      for (const control of document.querySelectorAll<
-        HTMLInputElement | HTMLSelectElement | HTMLButtonElement
-      >(".terrain-control"))
-        control.disabled = !TERRAIN_ENABLED;
       renderSelection();
       element("load-status").hidden = true;
+      element("detail-status").hidden = !TERRAIN_ENABLED;
     } catch (error) {
       showError(error);
     }
@@ -408,19 +408,39 @@ element("labels").addEventListener("click", () => {
   element("labels").setAttribute("aria-pressed", String(enabled));
   globe?.setLabels(enabled);
 });
-function phoneCity():string {
-  const phone=(window as Window & {EarthTimeAndroid?:{timezone():string;utcOffsetSeconds():number}}).EarthTimeAndroid;
-  const zone=phone?.timezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const offset=phone?.utcOffsetSeconds() ?? -new Date().getTimezoneOffset()*60;
-  return initialCity(snapshot.cities,zone,offset);
+function phoneCity(): string {
+  const phone = (
+    window as Window & {
+      EarthTimeAndroid?: { timezone(): string; utcOffsetSeconds(): number };
+    }
+  ).EarthTimeAndroid;
+  const zone =
+    phone?.timezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const offset =
+    phone?.utcOffsetSeconds() ?? -new Date().getTimezoneOffset() * 60;
+  return initialCity(snapshot.cities, zone, offset);
 }
 
-element("phone-city").addEventListener("click",()=>{if(snapshot)selectCity(phoneCity());});
+element("phone-city").addEventListener("click", () => {
+  if (snapshot) selectCity(phoneCity());
+});
 
 element("reset").addEventListener("click", () => globe?.reset());
 element("globe").addEventListener("globe-error", (event) =>
   showError(new Error((event as CustomEvent<string>).detail)),
 );
+element("globe").addEventListener("terrain-ready", () => {
+  for (const control of document.querySelectorAll<
+    HTMLInputElement | HTMLSelectElement | HTMLButtonElement
+  >(".terrain-control"))
+    control.disabled = !TERRAIN_ENABLED;
+  element("detail-status").hidden = true;
+  if (snapshot) renderSelection();
+});
+element("globe").addEventListener("globe-warning", (event) => {
+  element("detail-status").textContent = (event as CustomEvent<string>).detail;
+  element("detail-status").hidden = false;
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "/" && !(event.target instanceof HTMLInputElement)) {
     event.preventDefault();
@@ -445,8 +465,20 @@ window.addEventListener("beforeunload", () => {
 void start();
 void import("./mobile");
 
-const reaction=element<HTMLInputElement>("reaction-speed");
-try {const saved=Number(localStorage.getItem("earthtime.reaction")||1.15);if(saved>=.2&&saved<=1.5)reaction.value=String(saved);}catch{}
-const reactionChanged=()=>{element("reaction-value").textContent=reaction.value;globe?.setReactionSpeed(Number(reaction.value));try{localStorage.setItem("earthtime.reaction",reaction.value);}catch{}};
-reaction.addEventListener("input",reactionChanged);reactionChanged();
-element("sunlight-tool").addEventListener("click",()=>sunlightToggle.click());
+const reaction = element<HTMLInputElement>("reaction-speed");
+try {
+  const saved = Number(localStorage.getItem("earthtime.reaction") || 1.15);
+  if (saved >= 0.2 && saved <= 1.5) reaction.value = String(saved);
+} catch {}
+const reactionChanged = () => {
+  element("reaction-value").textContent = reaction.value;
+  globe?.setReactionSpeed(Number(reaction.value));
+  try {
+    localStorage.setItem("earthtime.reaction", reaction.value);
+  } catch {}
+};
+reaction.addEventListener("input", reactionChanged);
+reactionChanged();
+element("sunlight-tool").addEventListener("click", () =>
+  sunlightToggle.click(),
+);

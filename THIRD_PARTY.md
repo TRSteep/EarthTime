@@ -1,5 +1,31 @@
 # Third-party assets
 
+## Runtime imagery from Android 1.2.0
+
+The day surface now uses NASA **Blue Marble: Next Generation, July 2004**,
+21600 x 10800 (2 km/pixel), Reto Stöckli / NASA Earth Observatory.
+[Dataset](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/),
+[source JPEG](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/july/world.200407.3x21600x10800.jpg).
+Its SHA256 is `dea8b4dc8a4f93f5f8bce0c8c85a508a178e7901e9ed8e6bf86e6ce7ef6d61e2`.
+
+`scripts/prepare-imagery.py` derives a 1024 x 512 JPEG overview, a 4096 x 2048
+base texture, and two KTX2 tile levels equivalent to 8192 x 4096 and 16384 x 8192.
+Tiles have a 1024-pixel interior, 4-pixel wrapped/clamped gutters, generated mipmaps,
+and lower-left GL orientation. Encoding: KTX-Software 4.4.2, UASTC quality 2,
+Zstandard level 9. Exact generated asset hashes are in `imagery/manifest.json`.
+Night and cloud layers remain derived from Solar System Scope / INOVE, CC BY 4.0,
+resized to 4096 x 2048 and 2048 x 1024 and re-encoded to KTX2. These are modified
+assets, not the original byte-for-byte maps described in the historical section below.
+The raw `public/textures` folder is excluded from Vite output and the APK.
+
+The Basis Universal transcoder JS/WASM distributed with three.js is included for
+offline GPU transcoding, Apache License 2.0; license text: `public/basis/LICENSE.txt`.
+Its source is [BinomialLLC/basis_universal](https://github.com/BinomialLLC/basis_universal).
+No AI-generated terrain or imagery is used. The relief source and sampling remain
+NOAA ETOPO 2022 at 6 arc-minutes; changing geometry LOD adds no finer measured heights.
+
+## Historical raw maps / build inputs
+
 EarthTime 1.2.2 uses the following original high-resolution Earth maps, retrieved on 2026-10-25. The previous low-resolution three.js example maps have been removed.
 
 | Local file | Author / upstream file | Resolution |

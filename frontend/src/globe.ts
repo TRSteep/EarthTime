@@ -1,17 +1,13 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import {GlobeControls} from "./globe-controls";
+import { GlobeControls } from "./globe-controls";
 import type { CityTime } from "./backend";
 import { sunPosition, toXYZ } from "./geo";
-import {
-  HeightField,
-  loadHeightField,
-  reliefRadius,
-  type TerrainSettings,
-} from "./terrain";
-import { applyReliefScale, createReliefGeometry } from "./terrain-mesh";
+import { HeightField, reliefRadius, type TerrainSettings } from "./terrain";
+import { EarthImagery, detailShader } from "./imagery";
+import type { TerrainReply } from "./terrain-worker";
 import { TERRAIN_ENABLED } from "./build";
-import {rotationSpeed} from "./interaction";
+import { rotationSpeed } from "./interaction";
 
 const vertexShader = `
   attribute float elevation;
@@ -43,7 +39,7 @@ export class Globe {
   private readonly controls: OrbitControls;
   private readonly earthMaterial: THREE.ShaderMaterial;
   private readonly earth: THREE.Mesh<
-    THREE.SphereGeometry,
+    THREE.BufferGeometry,
     THREE.ShaderMaterial
   >;
   private readonly ocean: THREE.Mesh<
@@ -61,6 +57,21 @@ export class Globe {
     detail: "standard",
   };
   private terrainReady = false;
+  private imagery: EarthImagery;
+  private terrainWorker?: Worker;
+  private terrainBusy = false;
+  private terrainRequest = 0;
+  private renderedScale = 20;
+  private nearTerrain = false;
+  private disposed = false;
+  private lastLabelsAt = 0;
+  private lastMetricsAt = 0;
+  private startedAt = performance.now();
+  private readonly mobile = matchMedia("(pointer: coarse)").matches;
+  private lastMotionAt = performance.now();
+  private lastRasterChange = 0;
+  private rasterCeiling = 2;
+  private slowIdleFrames = 0;
   private readonly clouds: THREE.Mesh<
     THREE.SphereGeometry,
     THREE.MeshPhongMaterial
@@ -69,7 +80,7 @@ export class Globe {
   private readonly ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
   private readonly labelLayer = document.createElement("div");
   private readonly markers: Marker[] = [];
-  private labelSizes = new WeakMap<HTMLElement, {w:number; h:number}>();
+  private labelSizes = new WeakMap<HTMLElement, { w: number; h: number }>();
   private readonly observer: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private readonly screen = new THREE.Vector3();
@@ -106,8 +117,25 @@ export class Globe {
       alpha: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, matchMedia("(pointer: coarse)").matches ? 1.5 : 2));
+    this.renderer.setPixelRatio(
+      Math.min(
+        window.devicePixelRatio,
+        matchMedia("(pointer: coarse)").matches ? 1.5 : 2,
+      ),
+    );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.debug.onShaderError = (gl, program, vertex, fragment) => {
+      this.host.dataset.shaderError = [
+        gl.getProgramInfoLog(program),
+        gl.getShaderInfoLog(vertex),
+        gl.getShaderInfoLog(fragment),
+      ].join("\n");
+      this.host.dispatchEvent(
+        new CustomEvent("globe-error", {
+          detail: "Не удалось отобразить Землю на этом устройстве",
+        }),
+      );
+    };
     this.renderer.setClearColor(0x050b13, 0);
     this.renderer.domElement.setAttribute(
       "aria-label",
@@ -117,19 +145,28 @@ export class Globe {
     this.host.append(this.renderer.domElement);
     this.labelLayer.className = "globe-labels";
     this.host.append(this.labelLayer);
-    this.camera.position.set(...toXYZ(25, 25, matchMedia("(pointer: coarse)").matches ? 7.5 : 4.3));
+    this.camera.position.set(
+      ...toXYZ(25, 25, matchMedia("(pointer: coarse)").matches ? 7.5 : 4.3),
+    );
     // The shared surface receives touches starting on labels as well as canvas.
     this.controls = new GlobeControls(this.camera, this.host);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
     this.controls.minDistance = 1.65;
-    this.controls.maxDistance = matchMedia("(pointer: coarse)").matches ? 10 : 6;
+    this.controls.maxDistance = matchMedia("(pointer: coarse)").matches
+      ? 10
+      : 6;
     this.controls.minPolarAngle = 0.1;
     this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.autoRotateSpeed = 0.35;
     this.controls.rotateSpeed = 1.15;
-    this.controls.addEventListener("start", () => { this.focusAnimation=undefined; });
+    this.controls.addEventListener("start", () => {
+      this.focusAnimation = undefined;
+    });
+    this.controls.addEventListener("change", () => {
+      this.lastMotionAt = performance.now();
+    });
 
     const placeholder = new THREE.DataTexture(
       new Uint8Array([30, 70, 95, 255]),
@@ -137,16 +174,25 @@ export class Globe {
       1,
     );
     placeholder.needsUpdate = true;
+    this.imagery = new EarthImagery(this.renderer);
+    const nightPlaceholder = new THREE.DataTexture(
+      new Uint8Array([0, 0, 0, 255]),
+      1,
+      1,
+    );
+    nightPlaceholder.needsUpdate = true;
     this.earthMaterial = new THREE.ShaderMaterial({
       uniforms: {
+        ...this.imagery.uniforms,
         dayMap: { value: placeholder },
-        nightMap: { value: placeholder },
+        nightMap: { value: nightPlaceholder },
         sunDirection: { value: new THREE.Vector3(...sunPosition(new Date())) },
         lightingEnabled: { value: 0 },
         bathymetry: { value: 0 },
       },
       vertexShader,
       fragmentShader: `
+        ${detailShader}
         uniform sampler2D dayMap;
         uniform sampler2D nightMap;
         uniform vec3 sunDirection;
@@ -161,7 +207,7 @@ export class Globe {
           vec3 radial = normalize(vPosition);
           float sunlight = dot(radial, sunDirection);
           float night = 1.0 - smoothstep(-0.1045, 0.0523, sunlight);
-          vec3 surface = texture2D(dayMap, vUv).rgb;
+          vec3 surface = detailedSurface(vUv, texture2D(dayMap, vUv).rgb);
           if (bathymetry > 0.5) {
             if (vElevation < 0.0) {
               float depth = clamp(-vElevation / 11000.0, 0.0, 1.0);
@@ -193,6 +239,7 @@ export class Globe {
       new THREE.SphereGeometry(1, 512, 256),
       new THREE.ShaderMaterial({
         uniforms: {
+          ...this.imagery.uniforms,
           dayMap: { value: placeholder },
           oceanMask: { value: placeholder },
           oceanUVOffset: { value: new THREE.Vector2() },
@@ -201,6 +248,7 @@ export class Globe {
         },
         vertexShader,
         fragmentShader: `
+        ${detailShader}
         uniform sampler2D dayMap;
         uniform sampler2D oceanMask;
         uniform vec2 oceanUVOffset;
@@ -212,7 +260,7 @@ export class Globe {
         void main() {
           if (texture2D(oceanMask, vUv + oceanUVOffset).r < 0.5) discard;
           vec3 normal = normalize(vNormal);
-          vec3 color = texture2D(dayMap, vUv).rgb;
+          vec3 color = detailedSurface(vUv, texture2D(dayMap, vUv).rgb);
           float diffuse = mix(0.85, 0.018 + 0.982 * max(dot(normal, sunDirection), 0.0), lightingEnabled);
           gl_FragColor = vec4(color * diffuse, 1.0);
           #include <tonemapping_fragment>
@@ -296,23 +344,62 @@ export class Globe {
       );
       // Pointer taps are selected by the shared gesture handler below. Keep
       // native click for keyboard/accessibility activation only.
-      label.addEventListener("click", event => {if(event.detail===0) onSelect(city.id);});
+      label.addEventListener("click", (event) => {
+        if (event.detail === 0) onSelect(city.id);
+      });
       this.labelLayer.append(label);
       this.markers.push({ city, position, dot, ring, label });
     }
 
-    const pointers=new Map<number,{x:number;y:number;city?:string}>();
-    let gesture=false;
-    this.host.addEventListener("pointerdown",e=>{if(!pointers.size)gesture=false;const label=(e.target as Element).closest<HTMLElement>(".city-label");pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,city:label?.dataset.city});this.host.setPointerCapture(e.pointerId);if(pointers.size>1)gesture=true;});
-    this.host.addEventListener("pointermove",e=>{const p=pointers.get(e.pointerId);if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>8)gesture=true;});
-    this.host.addEventListener("pointercancel",e=>{pointers.delete(e.pointerId);gesture=true;});
-    this.host.addEventListener("pointerup",e=>{
-      const start=pointers.get(e.pointerId);pointers.delete(e.pointerId);
-      if(!start||gesture||pointers.size)return;
-      if(start.city){onSelect(start.city);return;}
-      const r=this.renderer.domElement.getBoundingClientRect();
-      const hits=this.markers.map(marker=>{const p=marker.position.clone().project(this.camera);return {marker,p,d:Math.hypot((p.x*.5+.5)*this.width-e.clientX+r.left,(-p.y*.5+.5)*this.height-e.clientY+r.top),front:marker.position.dot(this.camera.position.clone().sub(marker.position))>0};}).filter(h=>h.front&&h.p.z<1&&h.d<24).sort((a,b)=>a.d-b.d);
-      if(hits[0])onSelect(hits[0].marker.city.id);
+    const pointers = new Map<number, { x: number; y: number; city?: string }>();
+    let gesture = false;
+    this.host.addEventListener("pointerdown", (e) => {
+      if (!pointers.size) gesture = false;
+      const label = (e.target as Element).closest<HTMLElement>(".city-label");
+      pointers.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        city: label?.dataset.city,
+      });
+      this.host.setPointerCapture(e.pointerId);
+      if (pointers.size > 1) gesture = true;
+    });
+    this.host.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId);
+      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) gesture = true;
+    });
+    this.host.addEventListener("pointercancel", (e) => {
+      pointers.delete(e.pointerId);
+      gesture = true;
+    });
+    this.host.addEventListener("pointerup", (e) => {
+      const start = pointers.get(e.pointerId);
+      pointers.delete(e.pointerId);
+      if (!start || gesture || pointers.size) return;
+      if (start.city) {
+        onSelect(start.city);
+        return;
+      }
+      const r = this.renderer.domElement.getBoundingClientRect();
+      const hits = this.markers
+        .map((marker) => {
+          const p = marker.position.clone().project(this.camera);
+          return {
+            marker,
+            p,
+            d: Math.hypot(
+              (p.x * 0.5 + 0.5) * this.width - e.clientX + r.left,
+              (-p.y * 0.5 + 0.5) * this.height - e.clientY + r.top,
+            ),
+            front:
+              marker.position.dot(
+                this.camera.position.clone().sub(marker.position),
+              ) > 0,
+          };
+        })
+        .filter((h) => h.front && h.p.z < 1 && h.d < 24)
+        .sort((a, b) => a.d - b.d);
+      if (hits[0]) onSelect(hits[0].marker.city.id);
     });
     this.renderer.domElement.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
@@ -330,58 +417,187 @@ export class Globe {
   }
 
   async loadAssets(): Promise<void> {
-    const loader = new THREE.TextureLoader();
-    const [day, night, clouds, field] = await Promise.all([
-      loader.loadAsync("/textures/earth-day-8k.png"),
-      loader.loadAsync("/textures/earth-night-8k.jpg"),
-      loader.loadAsync("/textures/earth-clouds-8k.jpg"),
-      TERRAIN_ENABLED ? loadHeightField() : Promise.resolve(undefined),
-    ]);
-    for (const texture of [day, night, clouds]) {
-      // Keep decoded 8K sources out of the phone GPU: three mipmapped layers
-      // otherwise consume hundreds of MB and can trigger WebView context loss.
-      if (matchMedia("(pointer: coarse)").matches && texture.image.width > 4096) {
-        const canvas = document.createElement("canvas");
-        canvas.width = 4096;
-        canvas.height = Math.round(texture.image.height * 4096 / texture.image.width);
-        canvas.getContext("2d")!.drawImage(texture.image, 0, 0, canvas.width, canvas.height);
-        (texture.source as {data: CanvasImageSource}).data = canvas;
-        texture.needsUpdate = true;
-      }
-      texture.colorSpace =
-        texture === clouds ? THREE.NoColorSpace : THREE.SRGBColorSpace;
-      texture.anisotropy = Math.min(
-        8,
-        this.renderer.capabilities.getMaxAnisotropy(),
-      );
+    const preview = await new THREE.TextureLoader().loadAsync(
+      "/imagery/preview.jpg",
+    );
+    preview.colorSpace = THREE.SRGBColorSpace;
+    preview.wrapS = THREE.RepeatWrapping;
+    if (this.disposed) {
+      preview.dispose();
+      return;
     }
     this.earthMaterial.uniforms.dayMap.value.dispose();
-    this.earthMaterial.uniforms.dayMap.value = day;
-    this.earthMaterial.uniforms.nightMap.value = night;
-    this.ocean.material.uniforms.dayMap.value = day;
-    this.clouds.material.alphaMap = clouds;
-    this.clouds.material.needsUpdate = true;
-    this.clouds.visible = true;
-    if (!field) return;
-    this.heightField = field;
-    const mask = new THREE.DataTexture(
-      field.oceanMask(),
-      field.width,
-      field.height,
-      THREE.RedFormat,
-      THREE.UnsignedByteType,
+    this.earthMaterial.uniforms.dayMap.value = preview;
+    this.ocean.material.uniforms.dayMap.value = preview;
+    performance.mark("earth-preview-ready");
+    this.host.dataset.previewMs = String(
+      Math.round(performance.now() - this.startedAt),
     );
-    mask.wrapS = THREE.RepeatWrapping;
-    mask.magFilter = THREE.LinearFilter;
-    mask.minFilter = THREE.LinearFilter;
-    mask.needsUpdate = true;
-    this.ocean.material.uniforms.oceanMask.value = mask;
-    this.ocean.material.uniforms.oceanUVOffset.value.set(
-      ...field.oceanUVOffset(),
+    void this.loadBackground().catch(() => {
+      if (!this.disposed)
+        this.host.dispatchEvent(
+          new CustomEvent("globe-warning", {
+            detail: "Уточнение изображения пока недоступно",
+          }),
+        );
+    });
+  }
+
+  private async loadBackground(): Promise<void> {
+    const warn = (message: string) => {
+      if (!this.disposed)
+        this.host.dispatchEvent(
+          new CustomEvent("globe-warning", { detail: message }),
+        );
+    };
+    void this.imagery
+      .prepare()
+      .catch(() => warn("Подробные изображения пока недоступны"));
+    void this.imagery.loader
+      .loadAsync("/imagery/base.ktx2")
+      .then((texture) => {
+        if (this.disposed) {
+          texture.dispose();
+          return;
+        }
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.anisotropy = Math.min(
+          8,
+          this.renderer.capabilities.getMaxAnisotropy(),
+        );
+        this.renderer.initTexture(texture);
+        this.earthMaterial.uniforms.dayMap.value.dispose();
+        this.earthMaterial.uniforms.dayMap.value = texture;
+        this.ocean.material.uniforms.dayMap.value = texture;
+        performance.mark("earth-base-ready");
+        this.host.dataset.baseReady = "true";
+        this.host.dataset.gpuCompression = String(
+          Number(texture.format) !== THREE.RGBAFormat &&
+            Number(texture.format) !== THREE.RGBFormat,
+        );
+      })
+      .catch(() => warn("Используется обзорное изображение Земли"));
+    void this.imagery.loader
+      .loadAsync("/imagery/night.ktx2")
+      .then((texture) => {
+        if (this.disposed) {
+          texture.dispose();
+          return;
+        }
+        texture.wrapS = THREE.RepeatWrapping;
+        this.earthMaterial.uniforms.nightMap.value.dispose();
+        this.earthMaterial.uniforms.nightMap.value = texture;
+        this.host.dataset.nightReady = "true";
+      })
+      .catch(() => warn("Ночное изображение пока недоступно"));
+    void this.imagery.loader
+      .loadAsync("/imagery/clouds.ktx2")
+      .then((texture) => {
+        if (this.disposed) {
+          texture.dispose();
+          return;
+        }
+        texture.wrapS = THREE.RepeatWrapping;
+        this.clouds.material.alphaMap = texture;
+        this.clouds.material.needsUpdate = true;
+        this.clouds.visible =
+          !TERRAIN_ENABLED || !this.terrainSettings.bathymetry;
+        this.host.dataset.cloudsReady = "true";
+      })
+      .catch(() => warn("Облака пока недоступны"));
+    if (!TERRAIN_ENABLED) {
+      this.host.dispatchEvent(new CustomEvent("terrain-ready"));
+      return;
+    }
+    this.terrainWorker = new Worker(
+      new URL("./terrain-worker.ts", import.meta.url),
+      { type: "module" },
     );
-    this.clouds.material.alphaMap = clouds;
-    this.clouds.material.needsUpdate = true;
-    this.setTerrain(this.terrainSettings);
+    this.terrainWorker.onerror = () => {
+      this.terrainBusy = false;
+      warn("Рельеф пока недоступен");
+    };
+    this.terrainWorker.onmessage = (event: MessageEvent<TerrainReply>) => {
+      if (this.disposed) return;
+      this.terrainBusy = false;
+      const result = event.data;
+      if (result.error) {
+        warn("Рельеф пока недоступен");
+        return;
+      }
+      if (result.field) {
+        this.heightField = new HeightField(result.field);
+        const mask = new THREE.DataTexture(
+          result.mask!,
+          this.heightField.width,
+          this.heightField.height,
+          THREE.RedFormat,
+          THREE.UnsignedByteType,
+        );
+        mask.wrapS = THREE.RepeatWrapping;
+        mask.magFilter = THREE.LinearFilter;
+        mask.minFilter = THREE.LinearFilter;
+        mask.needsUpdate = true;
+        this.ocean.material.uniforms.oceanMask.value = mask;
+        this.ocean.material.uniforms.oceanUVOffset.value.set(
+          ...this.heightField.oceanUVOffset(),
+        );
+      }
+      if (
+        result.settings.detail !== this.terrainSettings.detail ||
+        result.settings.exaggeration !== this.terrainSettings.exaggeration ||
+        result.near !== this.nearTerrain
+      ) {
+        this.requestTerrain();
+        return;
+      }
+      const data = result.geometry!;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(data.position, 3),
+      );
+      geometry.setAttribute(
+        "normal",
+        new THREE.BufferAttribute(data.normal, 3),
+      );
+      geometry.setAttribute("uv", new THREE.BufferAttribute(data.uv, 2));
+      geometry.setAttribute(
+        "elevation",
+        new THREE.BufferAttribute(data.elevation, 1),
+      );
+      geometry.setIndex(new THREE.BufferAttribute(data.index, 1));
+      geometry.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(),
+        data.radius,
+      );
+      this.earth.geometry.dispose();
+      this.earth.geometry = geometry;
+      this.host.dataset.terrainVertices = String(data.position.length / 3);
+      this.renderedScale = result.settings.exaggeration;
+      const first = !this.terrainReady;
+      this.terrainReady = true;
+      this.applyTerrainAppearance();
+      if (first) {
+        performance.mark("earth-terrain-ready");
+        this.host.dataset.terrainMs = String(
+          Math.round(performance.now() - this.startedAt),
+        );
+        this.host.dispatchEvent(new CustomEvent("terrain-ready"));
+      }
+    };
+    this.requestTerrain();
+  }
+
+  private requestTerrain(): void {
+    if (!this.terrainWorker || this.terrainBusy) return;
+    this.terrainBusy = true;
+    this.terrainWorker.postMessage({
+      id: ++this.terrainRequest,
+      settings: { ...this.terrainSettings },
+      mobile: matchMedia("(pointer: coarse)").matches,
+      near: this.nearTerrain,
+    });
   }
 
   elevationAt(lat: number, lon: number): number | null {
@@ -391,22 +607,26 @@ export class Globe {
   setTerrain(settings: TerrainSettings): void {
     const previous = this.terrainSettings;
     this.terrainSettings = { ...settings };
-    if (!this.heightField) return;
-    if (!this.terrainReady || settings.detail !== previous.detail) {
-      const old = this.earth.geometry;
-      this.earth.geometry = createReliefGeometry(
-        this.heightField,
-        settings.detail,
-        settings.exaggeration,
-      );
-      old.dispose();
-      this.terrainReady = true;
-    } else if (settings.exaggeration !== previous.exaggeration) {
-      applyReliefScale(this.earth.geometry, settings.exaggeration);
-    }
+    if (
+      !this.terrainReady ||
+      settings.detail !== previous.detail ||
+      settings.exaggeration !== previous.exaggeration
+    )
+      this.requestTerrain();
+    if (this.heightField) this.applyTerrainAppearance();
+  }
+
+  private applyTerrainAppearance(): void {
+    const settings = {
+      ...this.terrainSettings,
+      exaggeration: this.renderedScale,
+    };
     this.earthMaterial.uniforms.bathymetry.value = settings.bathymetry ? 1 : 0;
     this.ocean.visible = !settings.bathymetry;
-    this.clouds.visible = !settings.bathymetry;
+    this.clouds.visible =
+      !settings.bathymetry &&
+      !!this.clouds.material.alphaMap &&
+      this.clouds.material.opacity > 0.005;
     this.clouds.scale.setScalar(
       reliefRadius(12000, settings.exaggeration) / 1.009,
     );
@@ -417,7 +637,7 @@ export class Globe {
     for (const marker of this.markers) {
       const height = Math.max(
         0,
-        this.heightField.elevationAt(marker.city.lat, marker.city.lon),
+        this.heightField!.elevationAt(marker.city.lat, marker.city.lon),
       );
       marker.position.set(
         ...toXYZ(
@@ -469,10 +689,14 @@ export class Globe {
     this.onRotateChange(enabled);
   }
 
-  setReactionSpeed(speed:number):void { this.reactionSpeed=speed;this.controls.zoomSpeed=Math.max(.3,speed); }
+  setReactionSpeed(speed: number): void {
+    this.reactionSpeed = speed;
+    this.controls.zoomSpeed = Math.max(0.3, speed);
+  }
 
   setLabels(visible: boolean): void {
     this.labelsVisible = visible;
+    if (!visible) for (const marker of this.markers) marker.label.hidden = true;
   }
 
   reset(): void {
@@ -485,12 +709,16 @@ export class Globe {
 
   setActive(active: boolean): void {
     this.active = active;
+    this.imagery.setActive(active);
     this.animationClock.getDelta();
     if (active) this.animate();
     else cancelAnimationFrame(this.frame);
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.terrainWorker?.terminate();
+    this.imagery.dispose();
     this.active = false;
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
@@ -514,7 +742,11 @@ export class Globe {
     this.renderer.domElement.remove();
   }
 
-  private focus(lat: number, lon: number, targetDistance = this.camera.position.length()): void {
+  private focus(
+    lat: number,
+    lon: number,
+    targetDistance = this.camera.position.length(),
+  ): void {
     this.setAutoRotate(false);
     this.controls.enabled = false;
     const direction = this.camera.position.clone().normalize();
@@ -588,7 +820,8 @@ export class Globe {
   private animate = (): void => {
     if (!this.active) return;
     this.frame = requestAnimationFrame(this.animate);
-    const delta = Math.min(this.animationClock.getDelta(), 0.05);
+    const elapsed = this.animationClock.getDelta();
+    const delta = Math.min(elapsed, 0.05);
     if (this.focusAnimation) {
       const animation = this.focusAnimation;
       const progress = this.reducedMotion
@@ -612,11 +845,65 @@ export class Globe {
         this.controls.enabled = true;
       }
     }
-    this.controls.rotateSpeed = rotationSpeed(this.reactionSpeed, this.camera.position.length(), this.controls.maxDistance);
+    this.controls.rotateSpeed = rotationSpeed(
+      this.reactionSpeed,
+      this.camera.position.length(),
+      this.controls.maxDistance,
+    );
     this.controls.update(delta);
+    this.clouds.material.opacity =
+      0.78 *
+      THREE.MathUtils.smoothstep(this.camera.position.length(), 1.65, 3.4);
+    this.clouds.visible =
+      !!this.clouds.material.alphaMap &&
+      this.clouds.material.opacity > 0.005 &&
+      (!TERRAIN_ENABLED || !this.terrainSettings.bathymetry);
+    const near =
+      this.mobile &&
+      (this.nearTerrain
+        ? this.camera.position.length() < 4
+        : this.camera.position.length() < 3);
+    if (near !== this.nearTerrain) {
+      this.nearTerrain = near;
+      this.requestTerrain();
+    }
     if (!this.reducedMotion) this.clouds.rotation.y += delta * 0.003;
+    const now = performance.now();
+    if (this.mobile) {
+      const idle = now - this.lastMotionAt > 500;
+      this.slowIdleFrames =
+        idle && elapsed > 0.04
+          ? this.slowIdleFrames + 1
+          : Math.max(0, this.slowIdleFrames - 1);
+      if (this.slowIdleFrames > 45) {
+        this.rasterCeiling = Math.max(1.5, this.rasterCeiling - 0.25);
+        this.slowIdleFrames = 0;
+      }
+      const ratio = Math.min(
+        window.devicePixelRatio,
+        idle ? this.rasterCeiling : 1.5,
+      );
+      if (
+        Math.abs(this.renderer.getPixelRatio() - ratio) > 0.01 &&
+        now - this.lastRasterChange > 500
+      ) {
+        this.renderer.setPixelRatio(ratio);
+        this.lastRasterChange = now;
+      }
+    }
+    this.imagery.update(this.camera, this.height, now);
+    if (now - this.lastMetricsAt > 500) {
+      this.lastMetricsAt = now;
+      this.host.dataset.tileCount = String(this.imagery.metrics.readyTiles);
+      this.host.dataset.tileBytes = String(this.imagery.metrics.tileBytes);
+      this.host.dataset.tileUploads = String(this.imagery.metrics.uploads);
+      this.host.dataset.rasterRatio = String(this.renderer.getPixelRatio());
+    }
     this.renderer.render(this.scene, this.camera);
-    this.positionLabels();
+    if (now - this.lastLabelsAt > 33) {
+      this.lastLabelsAt = now;
+      this.positionLabels();
+    }
     const pulse = this.reducedMotion
       ? 1
       : 1 + Math.sin(performance.now() / 600) * 0.18;
@@ -627,21 +914,69 @@ export class Globe {
   };
 
   private positionLabels(): void {
-    type Rect={x:number;y:number;w:number;h:number};
-    const occupied:Rect[]=[];
-    const candidates=this.markers.map(marker=>{const p=marker.position.clone().project(this.camera);return {marker,p,d:p.x*p.x+p.y*p.y};}).sort((a,b)=>a.d-b.d);
-    const host=this.host.getBoundingClientRect();
-    const obstacles=[...document.querySelectorAll<HTMLElement>(".masthead,.selected-city,.tools,.intro")].filter(el=>el.getClientRects().length&&getComputedStyle(el).display!=="none").map(el=>{const r=el.getBoundingClientRect();return {x:r.left-host.left,y:r.top-host.top,w:r.width,h:r.height};});
-    const overlaps=(a:Rect,b:Rect)=>a.x<b.x+b.w+4&&a.x+a.w+4>b.x&&a.y<b.y+b.h+4&&a.y+a.h+4>b.y;
-    for(const {marker,p} of candidates){
-      let size=this.labelSizes.get(marker.label);
-      if(!size){marker.label.hidden=false;size={w:marker.label.offsetWidth,h:marker.label.offsetHeight};this.labelSizes.set(marker.label,size);}
-      const {w,h}=size;
-      const x=Math.max(0,Math.min(this.width-w,(p.x*.5+.5)*this.width+10)),y=Math.max(0,Math.min(this.height-h,(-p.y*.5+.5)*this.height-h/2));
-      const rect={x,y,w,h};
-      const visible=this.labelsVisible&&marker.position.dot(this.camera.position.clone().sub(marker.position))>0&&p.z<1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1&&![...occupied,...obstacles].some(other=>overlaps(rect,other));
-      marker.label.hidden=!visible;
-      if(visible){marker.label.style.transform=`translate(${x}px, ${y}px)`;occupied.push(rect);}
+    if (!this.labelsVisible) return;
+    type Rect = { x: number; y: number; w: number; h: number };
+    const occupied: Rect[] = [];
+    const candidates = this.markers
+      .map((marker) => {
+        const p = marker.position.clone().project(this.camera);
+        return { marker, p, d: p.x * p.x + p.y * p.y };
+      })
+      .sort((a, b) => a.d - b.d);
+    const host = this.host.getBoundingClientRect();
+    const obstacles = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".masthead,.selected-city,.tools,.intro",
+      ),
+    ]
+      .filter(
+        (el) =>
+          el.getClientRects().length && getComputedStyle(el).display !== "none",
+      )
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          x: r.left - host.left,
+          y: r.top - host.top,
+          w: r.width,
+          h: r.height,
+        };
+      });
+    const overlaps = (a: Rect, b: Rect) =>
+      a.x < b.x + b.w + 4 &&
+      a.x + a.w + 4 > b.x &&
+      a.y < b.y + b.h + 4 &&
+      a.y + a.h + 4 > b.y;
+    for (const { marker, p } of candidates) {
+      let size = this.labelSizes.get(marker.label);
+      if (!size) {
+        marker.label.hidden = false;
+        size = { w: marker.label.offsetWidth, h: marker.label.offsetHeight };
+        this.labelSizes.set(marker.label, size);
+      }
+      const { w, h } = size;
+      const x = Math.max(
+          0,
+          Math.min(this.width - w, (p.x * 0.5 + 0.5) * this.width + 10),
+        ),
+        y = Math.max(
+          0,
+          Math.min(this.height - h, (-p.y * 0.5 + 0.5) * this.height - h / 2),
+        );
+      const rect = { x, y, w, h };
+      const visible =
+        this.labelsVisible &&
+        marker.position.dot(this.camera.position.clone().sub(marker.position)) >
+          0 &&
+        p.z < 1 &&
+        Math.abs(p.x) <= 1 &&
+        Math.abs(p.y) <= 1 &&
+        ![...occupied, ...obstacles].some((other) => overlaps(rect, other));
+      marker.label.hidden = !visible;
+      if (visible) {
+        marker.label.style.transform = `translate(${x}px, ${y}px)`;
+        occupied.push(rect);
+      }
     }
   }
 }

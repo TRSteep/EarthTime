@@ -164,6 +164,10 @@ export class HeightField {
 }
 
 export async function loadHeightField(): Promise<HeightField> {
+  return new HeightField(await loadHeightFieldBuffer());
+}
+
+export async function loadHeightFieldBuffer(): Promise<ArrayBuffer> {
   const response = await fetch("/terrain/etopo2022-6min.bin.gz");
   if (!response.ok) throw new Error("Не удалось загрузить высоты NOAA ETOPO");
   let buffer = await response.arrayBuffer();
@@ -173,5 +177,5 @@ export async function loadHeightField(): Promise<HeightField> {
       new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip")),
     ).arrayBuffer();
   }
-  return new HeightField(buffer);
+  return buffer;
 }

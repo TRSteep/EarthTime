@@ -32,6 +32,16 @@ derived by connectivity. No invented terrain. See terrain/etopo2022-6min.json
 for source URL, SHA-256, range, coordinates and binary format.
 The source permits free redistribution without warranty; not for navigation.
 
+RUNTIME IMAGERY (Android 1.2.0 and later)
+Day: NASA Blue Marble: Next Generation, July 2004, Reto Stockli / NASA Earth Observatory.
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/
+https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/july/world.200407.3x21600x10800.jpg
+Derived overview and 8K/16K tile pyramid from a 21600x10800 source.
+Night/clouds: modified Solar System Scope / INOVE CC BY 4.0 images listed above,
+resized to 4096x2048 and 2048x1024. Re-encoded as KTX2 UASTC with mipmaps.
+Basis Universal transcoder: Apache License 2.0, see basis/LICENSE.txt.
+Source and per-asset hashes are retained in imagery/manifest.json.
+
 CITY REFERENCE POINTS
 GeoNames cities500, WGS84 coordinates, accessed 2026-10-25.
 https://www.geonames.org/

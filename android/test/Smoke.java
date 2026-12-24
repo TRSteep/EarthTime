@@ -37,6 +37,15 @@ public class Smoke extends Instrumentation {
    boolean ready=false;
    for(int i=0;i<90;i++) { Thread.sleep(1000); if("true".equals(js("!!document.getElementById('load-status')?.hidden"))) {ready=true;break;} }
    if(!ready) throw new Exception("Assets did not load: "+js("document.body.innerText"));
+   String previewMs=js("document.getElementById('globe').dataset.previewMs");
+   boolean backgroundReady=false;
+   for(int i=0;i<120;i++){if("true".equals(js("!document.getElementById('terrain-detail').disabled && document.getElementById('globe').dataset.baseReady==='true' && document.getElementById('globe').dataset.nightReady==='true' && document.getElementById('globe').dataset.cloudsReady==='true'"))){backgroundReady=true;break;}Thread.sleep(500);}
+   if(!backgroundReady)throw new Exception("Background assets: "+js("JSON.stringify(document.getElementById('globe').dataset)+' '+document.getElementById('detail-status').textContent"));
+   check("!document.getElementById('globe').dataset.shaderError");
+   check("Number(document.getElementById('globe').dataset.previewMs)<Number(document.getElementById('globe').dataset.terrainMs)");
+   check("!performance.getEntriesByType('resource').some(r=>r.name.includes('/textures/earth-'))");
+   check("document.getElementById('globe').dataset.gpuCompression==='true'");
+   android.util.Log.i("EarthTimeTest","previewMs="+previewMs+" terrainMs="+js("document.getElementById('globe').dataset.terrainMs"));
    check("document.documentElement.classList.contains('phone')");
    check("document.documentElement.scrollWidth<=innerWidth");
    check("document.querySelector('canvas').width>0");
@@ -84,6 +93,11 @@ public class Smoke extends Instrumentation {
     multi(down,MotionEvent.ACTION_POINTER_UP | (1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),width*.164f,2);
     multi(down,MotionEvent.ACTION_UP,width*.164f,1);
    }
+   boolean tilesReady=false;
+   for(int i=0;i<120;i++){if("true".equals(js("Number(document.getElementById('globe').dataset.tileCount)>0 && Number(document.getElementById('globe').dataset.terrainVertices)>=131000"))){tilesReady=true;break;}Thread.sleep(500);}
+   if(!tilesReady)throw new Exception("No close-up tiles: "+js("JSON.stringify(document.getElementById('globe').dataset)"));
+   check("Number(document.getElementById('globe').dataset.tileBytes)<=48*1024*1024 && Number(document.getElementById('globe').dataset.tileCount)<=12");
+   check("!document.getElementById('globe').dataset.shaderError");
    Thread.sleep(500);
    check("document.getElementById('rotate').getAttribute('aria-pressed')==='true'");
    if(!"true".equals(js("visualViewport.scale===1 && document.documentElement.scrollWidth<=innerWidth"))) throw new Exception("Viewport: "+js("JSON.stringify({scale:visualViewport.scale,w:innerWidth,sw:document.documentElement.scrollWidth,dpr:devicePixelRatio})"));
@@ -115,7 +129,16 @@ public class Smoke extends Instrumentation {
    check("document.documentElement.dataset.panel==='globe'");
    check("document.getElementById('clock-error').hidden");
    check("(()=>{const a=[...document.querySelectorAll('.globe-labels button:not([hidden])')].map(e=>e.getBoundingClientRect());return a.every((r,i)=>a.slice(i+1).every(s=>r.right<=s.left||s.right<=r.left||r.bottom<=s.top||s.bottom<=r.top));})()");
-   result.putString("stream","PASS: label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
+   check("performance.getEntriesByType('resource').some(r=>r.name.includes('/imagery/tiles/2/'))");
+   js("(document.getElementById('sunlight').checked&&document.getElementById('sunlight-tool').click(),document.getElementById('terrain-bathymetry').checked&&document.getElementById('terrain-bathymetry').click(),document.getElementById('phone-city').click())");
+   Thread.sleep(4000);
+   check("(document.getElementById('labels').click(),[...document.querySelectorAll('.city-label')].every(label=>label.hidden))");
+   js("document.getElementById('labels').click()");Thread.sleep(200);
+   check("document.querySelectorAll('.city-label:not([hidden])').length>0");
+   android.graphics.Bitmap capture=getUiAutomation().takeScreenshot();
+   if(capture!=null){try(java.io.FileOutputStream file=new java.io.FileOutputStream(new java.io.File(activity.getExternalFilesDir(null),"qa-closeup.png"))){capture.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);}capture.recycle();}
+   android.util.Log.i("EarthTimeTest","finalMetrics="+js("JSON.stringify(document.getElementById('globe').dataset)"));
+   result.putString("stream","PASS: progressive preview, KTX2 compression, offline tiles/cache budget, worker terrain LOD, label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception e) { result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result); }
  }

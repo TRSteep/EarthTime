@@ -443,6 +443,7 @@ svg {
     background 0.2s,
     color 0.2s;
 }
+.detail-status { position:absolute;top:68px;right:18px;font-size:11px;color:#9eb4bd;pointer-events:none; }
 .tools button svg {
   width: 16px;
   height: 16px;

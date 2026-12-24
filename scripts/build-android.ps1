@@ -15,6 +15,12 @@ try {
  & node node_modules/vite/bin/vite.js build; Check
 } finally { Pop-Location }
 $out=Join-Path $root '.cache/android'
+$assets=Join-Path $out 'assets/web'
+if(Test-Path -LiteralPath $assets){
+ $resolved=(Resolve-Path -LiteralPath $assets).Path
+ if(!$resolved.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Assets path escapes workspace'}
+ Remove-Item -LiteralPath $resolved -Recurse -Force
+}
 New-Item -ItemType Directory -Force "$out/classes","$out/dex","$out/assets/web",'build/android' | Out-Null
 Copy-Item frontend/dist/* "$out/assets/web" -Recurse -Force
 & "$JavaHome/bin/javac.exe" -source 8 -target 8 -classpath $jar -d "$out/classes" android/src/org/trsteep/earthtime/MainActivity.java; Check
@@ -34,9 +40,9 @@ if (!(Test-Path $key)) {
 }
 try {
  $env:EARTHTIME_KEY_PASSWORD=[IO.File]::ReadAllText($secret)
- $apk=Join-Path $root 'build/android/EarthTime-Android-1.1.5.apk'
+ $apk=Join-Path $root 'build/android/EarthTime-Android-1.2.0.apk'
  & "$tools/apksigner.bat" sign --ks $key --ks-key-alias earthtime --ks-pass env:EARTHTIME_KEY_PASSWORD --out $apk "$out/aligned.apk"; Check
  & "$tools/apksigner.bat" verify --verbose $apk; Check
  $hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
- "$hash  EarthTime-Android-1.1.5.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
+ "$hash  EarthTime-Android-1.2.0.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
 } finally { $env:EARTHTIME_KEY_PASSWORD=$null }

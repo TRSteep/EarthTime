@@ -5,9 +5,22 @@ export function createReliefGeometry(
   field: HeightField,
   detail: "standard" | "high",
   exaggeration: number,
+  mobile?: boolean,
+  segmentsOverride?: number,
 ): THREE.SphereGeometry {
-  const phone = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
-  const segments = phone ? (detail === "high" ? 1024 : 512) : (detail === "high" ? 2048 : 1024);
+  const phone =
+    mobile ??
+    (typeof matchMedia !== "undefined" &&
+      matchMedia("(pointer: coarse)").matches);
+  const segments =
+    segmentsOverride ??
+    (phone
+      ? detail === "high"
+        ? 1024
+        : 512
+      : detail === "high"
+        ? 2048
+        : 1024);
   const geometry = new THREE.SphereGeometry(1, segments, segments / 2);
   geometry.setAttribute(
     "baseDirection",
