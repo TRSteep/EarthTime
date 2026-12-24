@@ -6,7 +6,8 @@ export function createReliefGeometry(
   detail: "standard" | "high",
   exaggeration: number,
 ): THREE.SphereGeometry {
-  const segments = detail === "high" ? 2048 : 1024;
+  const phone = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+  const segments = phone ? (detail === "high" ? 1024 : 512) : (detail === "high" ? 2048 : 1024);
   const geometry = new THREE.SphereGeometry(1, segments, segments / 2);
   geometry.setAttribute(
     "baseDirection",

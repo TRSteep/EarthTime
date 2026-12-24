@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.trsteep.earthtime.test">
+ <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+ <instrumentation android:name=".Smoke" android:targetPackage="org.trsteep.earthtime" />
+ <application android:label="EarthTime Tests" />
+</manifest>

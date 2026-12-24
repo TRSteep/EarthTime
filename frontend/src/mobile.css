@@ -1,0 +1,26 @@
+.phone body { overflow: hidden; overscroll-behavior: none; }
+.phone .observatory { height: calc(100dvh - 64px); min-height: 0; display: block; }
+.phone .earth-view { height: 100%; min-height: 0; }
+.phone #globe canvas { touch-action: none; }
+.phone .masthead { top: 16px; left: 16px; right: 16px; }
+.phone .intro, .phone .view-footer, .phone .connection { display: none; }
+.phone .selected-city { left: 20px; bottom: 80px; pointer-events: none; }
+.phone .selected-city h2 { font-size: 25px; }
+.phone .selected-time { font-size: 38px; }
+.phone .tools { bottom: 16px; left: 16px; right: 16px; transform: none; justify-content: center; }
+.phone button, .phone input, .phone select { min-height: 48px; font-size: 16px; }
+.phone .sidebar { position: absolute; inset: 0 0 64px; height: auto; width: auto; padding: 0 20px; background: #07121d; z-index: 10; border: 0; }
+.phone[data-panel="globe"] .sidebar { display: none; }
+.phone[data-panel="cities"] .world-settings { display: none; }
+.phone[data-panel="settings"] .search, .phone[data-panel="settings"] .list-heading, .phone[data-panel="settings"] .city-list, .phone[data-panel="settings"] .empty { display: none !important; }
+.phone[data-panel="settings"] .world-settings { max-height: none; flex: 1; overflow: auto; }
+.phone .city-list { min-height: 0; overscroll-behavior: contain; }
+.phone .city-row { min-height: 64px; }
+.phone .sidebar-heading { padding-top: 16px; }
+.phone .sidebar-heading p { margin-bottom: 8px; }
+.phone .utc-panel { padding: 8px 0; }
+.phone .utc-panel time { font-size: 24px; margin-top: 4px; }
+.phone-nav { position: fixed; bottom: 0; left: 0; right: 0; height: 64px; display: flex; background: #0a1925; border-top: 1px solid #29404b; z-index: 20; }
+.phone-nav button { flex: 1; border: 0; background: transparent; color: #b0c4ce; font: inherit; }
+.phone-nav button[aria-pressed="true"] { color: #87efdf; background: #16333c; }
+@media (max-height: 500px) { .phone .selected-city { bottom: 72px; } .phone .selected-date, .phone .coordinates, .phone .elevation { display: none; } .phone .selected-time { font-size: 28px; } }

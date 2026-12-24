@@ -436,3 +436,4 @@ window.addEventListener("beforeunload", () => {
   globe?.dispose();
 });
 void start();
+void import("./mobile");

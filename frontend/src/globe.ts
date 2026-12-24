@@ -102,7 +102,7 @@ export class Globe {
       alpha: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, matchMedia("(pointer: coarse)").matches ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.setClearColor(0x050b13, 0);
     this.renderer.domElement.setAttribute(
@@ -113,13 +113,13 @@ export class Globe {
     this.host.append(this.renderer.domElement);
     this.labelLayer.className = "globe-labels";
     this.host.append(this.labelLayer);
-    this.camera.position.set(...toXYZ(25, 25, 4.3));
+    this.camera.position.set(...toXYZ(25, 25, matchMedia("(pointer: coarse)").matches ? 7.5 : 4.3));
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
     this.controls.minDistance = 1.65;
-    this.controls.maxDistance = 6;
+    this.controls.maxDistance = matchMedia("(pointer: coarse)").matches ? 10 : 6;
     this.controls.minPolarAngle = 0.1;
     this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.autoRotateSpeed = 0.35;
@@ -511,7 +511,7 @@ export class Globe {
     this.renderer.domElement.remove();
   }
 
-  private focus(lat: number, lon: number, targetDistance = 4.2): void {
+  private focus(lat: number, lon: number, targetDistance = matchMedia("(pointer: coarse)").matches ? 7.5 : 4.2): void {
     this.setAutoRotate(false);
     this.controls.enabled = false;
     const direction = this.camera.position.clone().normalize();
