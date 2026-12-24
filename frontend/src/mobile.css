@@ -26,8 +26,9 @@
 @media (max-height: 500px) { .phone .selected-city { bottom: 72px; } .phone .selected-date, .phone .coordinates, .phone .elevation { display: none; } .phone .selected-time { font-size: 28px; } }
 
 .phone body { touch-action: manipulation; }
-.phone .tools { gap: 2px; padding: 6px; }
-.phone .tools button { min-width: 44px; padding: 4px 8px; }
+.phone .tools { gap: 2px; padding: 6px; --tool-size: clamp(40px, calc((100vw - 54px) / 6), 48px); }
+.phone .tools button { flex: 0 0 var(--tool-size); width: var(--tool-size); height: var(--tool-size); min-width: 0; min-height: 0; padding: 0; justify-content: center; align-items: center; gap: 0; }
+.phone .tools button svg { display: block; flex: none; width: 20px; height: 20px; }
 .phone .tools .tool-divider { display:none; }
 .phone .tools button span { display:none; }
 .phone.immersive .masthead, .phone.immersive .phone-nav { display:none; }

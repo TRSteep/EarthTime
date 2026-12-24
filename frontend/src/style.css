@@ -427,6 +427,7 @@ svg {
   backdrop-filter: blur(10px);
 }
 .tools button {
+  justify-content: center;
   border: 0;
   background: transparent;
   display: flex;

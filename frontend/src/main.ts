@@ -14,6 +14,9 @@ import { readTerrainSettings, type TerrainSettings } from "./terrain";
 import { TERRAIN_ENABLED } from "./build";
 
 const icons = {
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>',
+  fullscreen: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/><circle cx="12" cy="10" r="3"/>',
   globe:
     '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
@@ -49,11 +52,12 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         <div id="selected-elevation" class="elevation" ${TERRAIN_ENABLED ? "" : "hidden"}>Высоты загружаются…</div>
       </section>
       <div class="tools" role="toolbar" aria-label="Управление глобусом">
+        <button id="phone-city" type="button" title="К городу часового пояса телефона" aria-label="К городу часового пояса телефона">${icon("phone")}<span>Мой пояс</span></button>
         <button id="reset" type="button" title="К выбранному городу" aria-label="К выбранному городу">${icon("pin")}<span>К городу</span></button>
         <button id="rotate" type="button" aria-pressed="false" title="Автовращение">${icon("rotate")}<span>Вращение</span></button>
-        <button id="sunlight-tool" type="button" aria-pressed="true" title="День и ночь">☀<span>День/ночь</span></button>
+        <button id="sunlight-tool" type="button" aria-pressed="true" title="День и ночь">${icon("sun")}<span>День/ночь</span></button>
         <button id="labels" type="button" aria-pressed="true" title="Подписи городов">${icon("labels")}<span>Подписи</span></button>
-        <button id="fullscreen-tool" type="button" aria-pressed="false" title="Во весь экран">⛶<span>Экран</span></button>
+        <button id="fullscreen-tool" type="button" aria-pressed="false" title="Во весь экран">${icon("fullscreen")}<span>Экран</span></button>
       </div>
       <footer class="view-footer"><span>ПЕРЕТАЩИТЕ ДЛЯ ВРАЩЕНИЯ <span class="footer-dot">·</span> КОЛЕСО ДЛЯ МАСШТАБА</span><span>${TERRAIN_ENABLED ? "РЕЛЬЕФ NOAA ETOPO 2022 · " : ""}ТЕКСТУРЫ NASA / SOLAR SYSTEM SCOPE</span></footer>
     </section>
@@ -316,10 +320,7 @@ async function tick(): Promise<void> {
 async function start(): Promise<void> {
   try {
     snapshot = await getWorldState();
-    const phone=(window as Window & {EarthTimeAndroid?:{timezone():string;utcOffsetSeconds():number}}).EarthTimeAndroid;
-    const zone=phone?.timezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const offset=phone?.utcOffsetSeconds() ?? -new Date().getTimezoneOffset()*60;
-    selectedID=initialCity(snapshot.cities,zone,offset);
+    selectedID=phoneCity();
     createRows(snapshot.cities);
     updateClocks();
     filterCities();
@@ -407,6 +408,15 @@ element("labels").addEventListener("click", () => {
   element("labels").setAttribute("aria-pressed", String(enabled));
   globe?.setLabels(enabled);
 });
+function phoneCity():string {
+  const phone=(window as Window & {EarthTimeAndroid?:{timezone():string;utcOffsetSeconds():number}}).EarthTimeAndroid;
+  const zone=phone?.timezone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const offset=phone?.utcOffsetSeconds() ?? -new Date().getTimezoneOffset()*60;
+  return initialCity(snapshot.cities,zone,offset);
+}
+
+element("phone-city").addEventListener("click",()=>{if(snapshot)selectCity(phoneCity());});
+
 element("reset").addEventListener("click", () => globe?.reset());
 element("globe").addEventListener("globe-error", (event) =>
   showError(new Error((event as CustomEvent<string>).detail)),

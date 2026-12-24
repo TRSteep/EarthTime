@@ -1,6 +1,6 @@
 # EarthTime
 
-**Android:** отдельный релиз [Android 1.1.4](https://github.com/TRSteep/EarthTime/releases/tag/android-v1.1.4), Android 10+. Сенсорное управление, вкладки для телефона, встроенные текстуры и рельеф, работа без сети. [Сборка и тестирование Android](android/README.md).
+**Android:** отдельный релиз [Android 1.1.5](https://github.com/TRSteep/EarthTime/releases/tag/android-v1.1.5), Android 10+. Сенсорное управление, вкладки для телефона, встроенные текстуры и рельеф, работа без сети. [Сборка и тестирование Android](android/README.md).
 
 Текущая версия: **1.2.3**. Рельеф и расширенный каталог городов включены в основную версию. История изменений: [CHANGELOG.md](CHANGELOG.md).
 
