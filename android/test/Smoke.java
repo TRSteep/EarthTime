@@ -69,6 +69,9 @@ public class Smoke extends Instrumentation {
    if(!"true".equals(js("visualViewport.scale===1 && document.documentElement.scrollWidth<=innerWidth"))) throw new Exception("Viewport: "+js("JSON.stringify({scale:visualViewport.scale,w:innerWidth,sw:document.documentElement.scrollWidth,dpr:devicePixelRatio})"));
    check("(document.getElementById('fullscreen-tool').click(),document.documentElement.classList.contains('immersive'))");
    check("getComputedStyle(document.querySelector('.masthead')).display==='none' && getComputedStyle(document.querySelector('.phone-nav')).display==='none'");
+   check("[...document.querySelectorAll('.tools button')].map(b=>b.id).join(',')==='reset,rotate,sunlight-tool,labels,fullscreen-tool'");
+   check("[...document.querySelectorAll('.tools button')].every(b=>b.getBoundingClientRect().width>0)");
+   check("(document.getElementById('reset').click(),document.getElementById('clock-error').hidden)");
    sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);Thread.sleep(500);
    check("!document.documentElement.classList.contains('immersive')");
    check("document.querySelectorAll('.city-row').length===57");

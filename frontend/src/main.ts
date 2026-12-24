@@ -48,10 +48,11 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
         <div id="selected-elevation" class="elevation" ${TERRAIN_ENABLED ? "" : "hidden"}>Высоты загружаются…</div>
       </section>
       <div class="tools" role="toolbar" aria-label="Управление глобусом">
+        <button id="reset" type="button" title="К выбранному городу" aria-label="К выбранному городу">${icon("pin")}<span>К городу</span></button>
         <button id="rotate" type="button" aria-pressed="false" title="Автовращение">${icon("rotate")}<span>Вращение</span></button>
+        <button id="sunlight-tool" type="button" aria-pressed="true" title="День и ночь">☀<span>День/ночь</span></button>
         <button id="labels" type="button" aria-pressed="true" title="Подписи городов">${icon("labels")}<span>Подписи</span></button>
-        <button id="sunlight-tool" type="button" aria-pressed="true" title="День и ночь">☀<span>День/ночь</span></button><button id="fullscreen-tool" type="button" aria-pressed="false" title="Во весь экран">⛶<span>Экран</span></button><span class="tool-divider"></span>
-        <button id="reset" type="button" title="Исходный вид" aria-label="Исходный вид">${icon("home")}</button>
+        <button id="fullscreen-tool" type="button" aria-pressed="false" title="Во весь экран">⛶<span>Экран</span></button>
       </div>
       <footer class="view-footer"><span>ПЕРЕТАЩИТЕ ДЛЯ ВРАЩЕНИЯ <span class="footer-dot">·</span> КОЛЕСО ДЛЯ МАСШТАБА</span><span>${TERRAIN_ENABLED ? "РЕЛЬЕФ NOAA ETOPO 2022 · " : ""}ТЕКСТУРЫ NASA / SOLAR SYSTEM SCOPE</span></footer>
     </section>

@@ -10,6 +10,7 @@ import {
 } from "./terrain";
 import { applyReliefScale, createReliefGeometry } from "./terrain-mesh";
 import { TERRAIN_ENABLED } from "./build";
+import {rotationSpeed} from "./interaction";
 
 const vertexShader = `
   attribute float elevation;
@@ -77,6 +78,7 @@ export class Globe {
     "(prefers-reduced-motion: reduce)",
   ).matches;
   private selectedID = "istanbul";
+  private reactionSpeed = 0.55;
   private labelsVisible = true;
   private active = true;
   private frame = 0;
@@ -462,14 +464,14 @@ export class Globe {
     this.onRotateChange(enabled);
   }
 
-  setReactionSpeed(speed:number):void { this.controls.rotateSpeed=speed;this.controls.zoomSpeed=Math.max(.3,speed); }
+  setReactionSpeed(speed:number):void { this.reactionSpeed=speed;this.controls.zoomSpeed=Math.max(.3,speed); }
 
   setLabels(visible: boolean): void {
     this.labelsVisible = visible;
   }
 
   reset(): void {
-    this.focus(25, 25);
+    this.select(this.selectedID);
   }
 
   focusLocation(lat: number, lon: number): void {
@@ -507,7 +509,7 @@ export class Globe {
     this.renderer.domElement.remove();
   }
 
-  private focus(lat: number, lon: number, targetDistance = matchMedia("(pointer: coarse)").matches ? 7.5 : 4.2): void {
+  private focus(lat: number, lon: number, targetDistance = this.camera.position.length()): void {
     this.setAutoRotate(false);
     this.controls.enabled = false;
     const direction = this.camera.position.clone().normalize();
@@ -605,6 +607,7 @@ export class Globe {
         this.controls.enabled = true;
       }
     }
+    this.controls.rotateSpeed = rotationSpeed(this.reactionSpeed, this.camera.position.length(), this.controls.maxDistance);
     this.controls.update(delta);
     if (!this.reducedMotion) this.clouds.rotation.y += delta * 0.003;
     this.renderer.render(this.scene, this.camera);
