@@ -17,6 +17,14 @@ public class Smoke extends Instrumentation {
   return value[0];
  }
  private void check(String code) throws Exception { if (!"true".equals(js(code))) throw new Exception("Failed: "+code+" => "+js(code)); }
+ private void tap(String id) throws Exception {
+  org.json.JSONArray point=new org.json.JSONArray(js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()"));
+  int[] location=new int[2];runOnMainSync(()->web.getLocationOnScreen(location));
+  float x=location[0]+(float)point.getDouble(0)*web.getWidth(),y=location[1]+(float)point.getDouble(1)*web.getHeight();
+  long down=SystemClock.uptimeMillis();
+  MotionEvent press=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,x,y,0);press.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(press);press.recycle();Thread.sleep(50);
+  MotionEvent release=MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y,0);release.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(release);release.recycle();
+ }
  private void multi(long down, int action, float distance, int count) {
   MotionEvent.PointerProperties[] props=new MotionEvent.PointerProperties[count];
   MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[count];
@@ -70,7 +78,11 @@ public class Smoke extends Instrumentation {
    check("EarthTimeAndroid.timezone()!=='Asia/Yekaterinburg' || document.getElementById('selected-name').textContent==='Уфа'");
    check("document.getElementById('keep-awake').checked");
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
+   String inactiveRotate=js("getComputedStyle(document.getElementById('rotate')).backgroundColor");
    check("(document.getElementById('rotate').click(),document.getElementById('rotate').getAttribute('aria-pressed')==='true')");
+   js("window.__labelProbe=[];(()=>{const label=document.querySelector('.city-label.selected:not([hidden])')||document.querySelector('.city-label:not([hidden])');let frames=0;const sample=()=>{window.__labelProbe.push(label.hidden?null:label.style.transform);if(++frames<60)requestAnimationFrame(sample);};requestAnimationFrame(sample);})()");
+   for(int i=0;i<100;i++){if("true".equals(js("window.__labelProbe.length===60")))break;Thread.sleep(100);}
+   check("(()=>{const a=window.__labelProbe.filter(x=>x!==null);return a.length>30 && a.filter((x,i)=>i>0&&x===a[i-1]).length<a.length*.2;})()");
    check("[...document.querySelectorAll('.phone-nav button')].every(b=>b.getBoundingClientRect().height>=48)");
    // Real touch input through Android's input dispatcher, rather than DOM events.
    int width=web.getWidth(), height=web.getHeight();
@@ -80,6 +92,9 @@ public class Smoke extends Instrumentation {
     sendPointerSync(MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_MOVE,width*(.5f+.02f*i),height*.35f,0)); Thread.sleep(16);
    }
    sendPointerSync(MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,width*.74f,height*.35f,0));
+   check("document.getElementById('rotate').getAttribute('aria-pressed')==='false'");
+   js("document.getElementById('rotate').click()");
+   check("document.getElementById('rotate').getAttribute('aria-pressed')==='true'");
    down=SystemClock.uptimeMillis();
    multi(down,MotionEvent.ACTION_DOWN,width*.1f,1);
    multi(down,MotionEvent.ACTION_POINTER_DOWN | (1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),width*.1f,2);
@@ -100,6 +115,9 @@ public class Smoke extends Instrumentation {
    check("!document.getElementById('globe').dataset.shaderError");
    Thread.sleep(500);
    check("document.getElementById('rotate').getAttribute('aria-pressed')==='true'");
+   tap("rotate");Thread.sleep(400);
+   check("document.getElementById('rotate').getAttribute('aria-pressed')==='false'");
+   if(!inactiveRotate.equals(js("getComputedStyle(document.getElementById('rotate')).backgroundColor")))throw new Exception("Sticky rotate highlight");
    if(!"true".equals(js("visualViewport.scale===1 && document.documentElement.scrollWidth<=innerWidth"))) throw new Exception("Viewport: "+js("JSON.stringify({scale:visualViewport.scale,w:innerWidth,sw:document.documentElement.scrollWidth,dpr:devicePixelRatio})"));
    check("(document.getElementById('fullscreen-tool').click(),document.documentElement.classList.contains('immersive'))");
    check("getComputedStyle(document.querySelector('.masthead')).display==='none' && getComputedStyle(document.querySelector('.phone-nav')).display==='none'");
@@ -138,7 +156,7 @@ public class Smoke extends Instrumentation {
    android.graphics.Bitmap capture=getUiAutomation().takeScreenshot();
    if(capture!=null){try(java.io.FileOutputStream file=new java.io.FileOutputStream(new java.io.File(activity.getExternalFilesDir(null),"qa-closeup.png"))){capture.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);}capture.recycle();}
    android.util.Log.i("EarthTimeTest","finalMetrics="+js("JSON.stringify(document.getElementById('globe').dataset)"));
-   result.putString("stream","PASS: progressive preview, KTX2 compression, offline tiles/cache budget, worker terrain LOD, label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
+   result.putString("stream","PASS: drag stops auto-rotate, pinch preserves it, touch stop clears highlight, frame-synchronous labels, progressive preview, KTX2 compression, offline tiles/cache budget, worker terrain LOD, label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception e) { result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result); }
  }

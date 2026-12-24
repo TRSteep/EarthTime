@@ -30,6 +30,7 @@ interface Marker {
   dot: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   label: HTMLButtonElement;
+  transform?: string;
 }
 
 export class Globe {
@@ -64,7 +65,6 @@ export class Globe {
   private renderedScale = 20;
   private nearTerrain = false;
   private disposed = false;
-  private lastLabelsAt = 0;
   private lastMetricsAt = 0;
   private startedAt = performance.now();
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
@@ -353,8 +353,12 @@ export class Globe {
 
     const pointers = new Map<number, { x: number; y: number; city?: string }>();
     let gesture = false;
+    let multiTouch = false;
     this.host.addEventListener("pointerdown", (e) => {
-      if (!pointers.size) gesture = false;
+      if (!pointers.size) {
+        gesture = false;
+        multiTouch = false;
+      }
       const label = (e.target as Element).closest<HTMLElement>(".city-label");
       pointers.set(e.pointerId, {
         x: e.clientX,
@@ -362,11 +366,23 @@ export class Globe {
         city: label?.dataset.city,
       });
       this.host.setPointerCapture(e.pointerId);
-      if (pointers.size > 1) gesture = true;
+      if (pointers.size > 1) {
+        gesture = true;
+        multiTouch = true;
+      }
     });
     this.host.addEventListener("pointermove", (e) => {
       const p = pointers.get(e.pointerId);
-      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) gesture = true;
+      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) {
+        gesture = true;
+        if (
+          !multiTouch &&
+          pointers.size === 1 &&
+          (e.pointerType === "touch" || e.buttons === 1) &&
+          this.controls.autoRotate
+        )
+          this.setAutoRotate(false);
+      }
     });
     this.host.addEventListener("pointercancel", (e) => {
       pointers.delete(e.pointerId);
@@ -689,6 +705,10 @@ export class Globe {
     this.onRotateChange(enabled);
   }
 
+  toggleAutoRotate(): void {
+    this.setAutoRotate(!this.controls.autoRotate);
+  }
+
   setReactionSpeed(speed: number): void {
     this.reactionSpeed = speed;
     this.controls.zoomSpeed = Math.max(0.3, speed);
@@ -900,10 +920,9 @@ export class Globe {
       this.host.dataset.rasterRatio = String(this.renderer.getPixelRatio());
     }
     this.renderer.render(this.scene, this.camera);
-    if (now - this.lastLabelsAt > 33) {
-      this.lastLabelsAt = now;
-      this.positionLabels();
-    }
+    // Project against the same camera matrices used for this rendered frame.
+    // Dimensions stay cached; throttling projection made labels lag the globe.
+    this.positionLabels();
     const pulse = this.reducedMotion
       ? 1
       : 1 + Math.sin(performance.now() / 600) * 0.18;
@@ -972,9 +991,13 @@ export class Globe {
         Math.abs(p.x) <= 1 &&
         Math.abs(p.y) <= 1 &&
         ![...occupied, ...obstacles].some((other) => overlaps(rect, other));
-      marker.label.hidden = !visible;
+      if (marker.label.hidden === visible) marker.label.hidden = !visible;
       if (visible) {
-        marker.label.style.transform = `translate(${x}px, ${y}px)`;
+        const transform = `translate3d(${x}px, ${y}px, 0px)`;
+        if (marker.transform !== transform) {
+          marker.label.style.transform = transform;
+          marker.transform = transform;
+        }
         occupied.push(rect);
       }
     }

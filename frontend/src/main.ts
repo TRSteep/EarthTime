@@ -398,11 +398,7 @@ solarInput.addEventListener("input", () => {
   solar.utc = solarInput.value;
   saveSunlight();
 });
-element("rotate").addEventListener("click", () =>
-  globe?.setAutoRotate(
-    element("rotate").getAttribute("aria-pressed") !== "true",
-  ),
-);
+element("rotate").addEventListener("click", () => globe?.toggleAutoRotate());
 element("labels").addEventListener("click", () => {
   const enabled = element("labels").getAttribute("aria-pressed") !== "true";
   element("labels").setAttribute("aria-pressed", String(enabled));

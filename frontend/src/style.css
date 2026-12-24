@@ -448,9 +448,11 @@ svg {
   width: 16px;
   height: 16px;
 }
-.tools button:hover {
-  background: #1b3040;
-  color: #eaf3f8;
+@media (hover:hover) and (pointer:fine) {
+  .tools button:hover {
+    background: #1b3040;
+    color: #eaf3f8;
+  }
 }
 .tools button[aria-pressed="true"] {
   color: #9de4d7;

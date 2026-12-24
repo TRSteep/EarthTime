@@ -31,6 +31,7 @@
 .phone .tools button svg { display: block; flex: none; width: 20px; height: 20px; }
 .phone .tools .tool-divider { display:none; }
 .phone .tools button span { display:none; }
+.phone .tools button[aria-pressed="false"] { background:transparent; color:#899eae; }
 .phone.immersive .masthead, .phone.immersive .phone-nav { display:none; }
 .phone.immersive .observatory { height:100dvh; }
 .interaction-settings { display:grid; gap:12px; padding:16px 0; }
