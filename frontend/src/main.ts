@@ -12,6 +12,13 @@ import {
 import version from "../../VERSION?raw";
 import { readTerrainSettings, type TerrainSettings } from "./terrain";
 import { TERRAIN_ENABLED } from "./build";
+import {
+  readReaction,
+  reactionSpeed,
+  REACTION_KEY,
+  LEGACY_REACTION_KEY,
+  type ReactionPreference,
+} from "./preferences";
 
 const icons = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>',
@@ -135,6 +142,7 @@ let selectedID = "istanbul";
 let snapshot: Snapshot;
 let globe: Globe | undefined;
 let disposed = false;
+let globeErrorReason: "context" | "fatal" | null = null;
 let timer: ReturnType<typeof setTimeout>;
 const rows = new Map<string, HTMLButtonElement>();
 const dateFormat = new Intl.DateTimeFormat("ru-RU", {
@@ -347,9 +355,11 @@ async function start(): Promise<void> {
       updateSunlight();
       await globe.loadAssets();
       renderSelection();
-      element("load-status").hidden = true;
+      if (!element("load-status").classList.contains("error"))
+        element("load-status").hidden = true;
       element("detail-status").hidden = !TERRAIN_ENABLED;
     } catch (error) {
+      globeErrorReason = "fatal";
       showError(error);
     }
     void tick();
@@ -422,9 +432,24 @@ element("phone-city").addEventListener("click", () => {
 });
 
 element("reset").addEventListener("click", () => globe?.reset());
-element("globe").addEventListener("globe-error", (event) =>
-  showError(new Error((event as CustomEvent<string>).detail)),
-);
+element("globe").addEventListener("globe-error", (event) => {
+  globeErrorReason = "fatal";
+  showError(new Error((event as CustomEvent<string>).detail));
+});
+element("globe").addEventListener("globe-context-lost", (event) => {
+  if (globeErrorReason !== "fatal") {
+    globeErrorReason = "context";
+    showError(new Error((event as CustomEvent<string>).detail));
+  }
+});
+element("globe").addEventListener("globe-context-restored", () => {
+  if (globeErrorReason === "context") {
+    globeErrorReason = null;
+    const status = element("load-status");
+    status.classList.remove("error");
+    status.hidden = true;
+  }
+});
 element("globe").addEventListener("terrain-ready", () => {
   for (const control of document.querySelectorAll<
     HTMLInputElement | HTMLSelectElement | HTMLButtonElement
@@ -462,19 +487,49 @@ void start();
 void import("./mobile");
 
 const reaction = element<HTMLInputElement>("reaction-speed");
+let reactionPreference: ReactionPreference = readReaction(null, null);
 try {
-  const saved = Number(localStorage.getItem("earthtime.reaction") || 1.15);
-  if (saved >= 0.2 && saved <= 1.5) reaction.value = String(saved);
+  reactionPreference = readReaction(
+    localStorage.getItem(REACTION_KEY),
+    localStorage.getItem(LEGACY_REACTION_KEY),
+  );
 } catch {}
-const reactionChanged = () => {
+const resetReaction = document.createElement("button");
+resetReaction.type = "button";
+resetReaction.textContent = "По умолчанию · 1.15";
+const reactionNote = document.createElement("small");
+reaction.after(resetReaction, reactionNote);
+const applyReaction = () => {
+  reaction.value = String(reactionSpeed(reactionPreference));
   element("reaction-value").textContent = reaction.value;
   globe?.setReactionSpeed(Number(reaction.value));
+  resetReaction.disabled = reactionPreference.source === "default";
+  reactionNote.hidden = reactionPreference.source !== "legacy";
+  reactionNote.textContent =
+    "Сохранена скорость из предыдущей версии. Можно вернуть значение по умолчанию.";
+};
+const saveReaction = () => {
   try {
-    localStorage.setItem("earthtime.reaction", reaction.value);
+    localStorage.setItem(REACTION_KEY, JSON.stringify(reactionPreference));
+    localStorage.removeItem(LEGACY_REACTION_KEY);
   } catch {}
 };
-reaction.addEventListener("input", reactionChanged);
-reactionChanged();
+reaction.addEventListener("input", () => {
+  reactionPreference = {
+    version: 2,
+    source: "user",
+    value: Number(reaction.value),
+  };
+  applyReaction();
+  saveReaction();
+});
+resetReaction.id = "reaction-reset";
+resetReaction.addEventListener("click", () => {
+  reactionPreference = { version: 2, source: "default" };
+  applyReaction();
+  saveReaction();
+});
+applyReaction();
 element("sunlight-tool").addEventListener("click", () =>
   sunlightToggle.click(),
 );

@@ -48,7 +48,15 @@ public final class MainActivity extends Activity {
             }
         });
         web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return true; }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                android.net.Uri url=request.getUrl();
+                String path=url.getPath();
+                // Reloads must reach the bundled document. Cancelling after
+                // beforeunload otherwise leaves a disposed globe on screen.
+                boolean localDocument="https".equals(url.getScheme()) && "app.earthtime.local".equals(url.getHost())
+                    && (url.getPort()==-1 || url.getPort()==443) && ("/".equals(path) || "/index.html".equals(path));
+                return !localDocument;
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String path = request.getUrl().getPath();
                 if (!"app.earthtime.local".equals(request.getUrl().getHost()) || path == null || path.contains("..")) return missing();

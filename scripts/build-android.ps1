@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $root=$PWD.Path
+. "$PSScriptRoot/android-signing.ps1"
 $env:JAVA_HOME=$JavaHome
 $tools=Join-Path $AndroidSdk 'build-tools/36.0.0'
 $jar=Join-Path $AndroidSdk 'platforms/android-36/android.jar'
@@ -30,19 +31,8 @@ Copy-Item frontend/dist/* "$out/assets/web" -Recurse -Force
 Push-Location "$out/dex"
 try { & "$tools/aapt.exe" add "$out/unsigned.apk" classes.dex; Check } finally { Pop-Location }
 & "$tools/zipalign.exe" -f -p 4 "$out/unsigned.apk" "$out/aligned.apk"; Check
-$key="$out/release.jks"
-$secret="$out/signing.txt"
-if ((Test-Path $key) -ne (Test-Path $secret)) { throw 'Incomplete signing material: restore original key/password' }
-if (!(Test-Path $key)) {
- $env:EARTHTIME_KEY_PASSWORD=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
- & "$JavaHome/bin/keytool.exe" -genkeypair -keystore $key -alias earthtime -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=EarthTime, O=TRSteep' -storepass:env EARTHTIME_KEY_PASSWORD -keypass:env EARTHTIME_KEY_PASSWORD; Check
- [IO.File]::WriteAllText($secret,$env:EARTHTIME_KEY_PASSWORD)
-}
-try {
- $env:EARTHTIME_KEY_PASSWORD=[IO.File]::ReadAllText($secret)
- $apk=Join-Path $root 'build/android/EarthTime-Android-1.2.1.apk'
- & "$tools/apksigner.bat" sign --ks $key --ks-key-alias earthtime --ks-pass env:EARTHTIME_KEY_PASSWORD --out $apk "$out/aligned.apk"; Check
- & "$tools/apksigner.bat" verify --verbose $apk; Check
- $hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
- "$hash  EarthTime-Android-1.2.1.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
-} finally { $env:EARTHTIME_KEY_PASSWORD=$null }
+$apk=Join-Path $root 'build/android/EarthTime-Android-1.2.2.apk'
+Invoke-EarthTimeSign -InputApk "$out/aligned.apk" -OutputApk $apk -Tools $tools -JavaHome $JavaHome -Root $root
+& "$tools/apksigner.bat" verify --verbose $apk; Check
+$hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  EarthTime-Android-1.2.2.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii

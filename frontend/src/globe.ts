@@ -8,6 +8,7 @@ import { EarthImagery, detailShader } from "./imagery";
 import type { TerrainReply } from "./terrain-worker";
 import { TERRAIN_ENABLED } from "./build";
 import { rotationSpeed } from "./interaction";
+import { DEFAULT_REACTION_SPEED } from "./preferences";
 
 const vertexShader = `
   attribute float elevation;
@@ -65,6 +66,8 @@ export class Globe {
   private renderedScale = 20;
   private nearTerrain = false;
   private disposed = false;
+  private contextLost = false;
+  private restoringContext = false;
   private lastMetricsAt = 0;
   private startedAt = performance.now();
   private readonly mobile = matchMedia("(pointer: coarse)").matches;
@@ -90,7 +93,7 @@ export class Globe {
     "(prefers-reduced-motion: reduce)",
   ).matches;
   private selectedID = "istanbul";
-  private reactionSpeed = 1.15;
+  private reactionSpeed = DEFAULT_REACTION_SPEED;
   private labelsVisible = true;
   private active = true;
   private frame = 0;
@@ -150,6 +153,18 @@ export class Globe {
     );
     // The shared surface receives touches starting on labels as well as canvas.
     this.controls = new GlobeControls(this.camera, this.host);
+    // Run before OrbitControls' bubbling pointerdown: an interrupted flight
+    // must re-enable input before this same touch is processed.
+    this.host.addEventListener(
+      "pointerdown",
+      () => {
+        if (this.focusAnimation) {
+          this.focusAnimation = undefined;
+          this.controls.enabled = true;
+        }
+      },
+      { capture: true },
+    );
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
@@ -160,7 +175,7 @@ export class Globe {
     this.controls.minPolarAngle = 0.1;
     this.controls.maxPolarAngle = Math.PI - 0.1;
     this.controls.autoRotateSpeed = 0.35;
-    this.controls.rotateSpeed = 1.15;
+    this.controls.rotateSpeed = DEFAULT_REACTION_SPEED;
     this.controls.addEventListener("start", () => {
       this.focusAnimation = undefined;
     });
@@ -419,11 +434,22 @@ export class Globe {
     });
     this.renderer.domElement.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
+      this.contextLost = true;
+      this.restoringContext = false;
+      this.host.dataset.contextState = "lost";
+      this.imagery.setActive(false);
       this.host.dispatchEvent(
-        new CustomEvent("globe-error", {
-          detail: "Графический контекст потерян. Перезапустите приложение.",
+        new CustomEvent("globe-context-lost", {
+          detail: "Восстанавливаем изображение Земли…",
         }),
       );
+    });
+    this.renderer.domElement.addEventListener("webglcontextrestored", () => {
+      this.contextLost = false;
+      this.restoringContext = true;
+      this.host.dataset.contextState = "restoring";
+      this.animationClock.getDelta();
+      this.imagery.setActive(this.active);
     });
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
@@ -481,7 +507,7 @@ export class Globe {
           8,
           this.renderer.capabilities.getMaxAnisotropy(),
         );
-        this.renderer.initTexture(texture);
+        if (!this.contextLost) this.renderer.initTexture(texture);
         this.earthMaterial.uniforms.dayMap.value.dispose();
         this.earthMaterial.uniforms.dayMap.value = texture;
         this.ocean.material.uniforms.dayMap.value = texture;
@@ -729,7 +755,7 @@ export class Globe {
 
   setActive(active: boolean): void {
     this.active = active;
-    this.imagery.setActive(active);
+    this.imagery.setActive(active && !this.contextLost);
     this.animationClock.getDelta();
     if (active) this.animate();
     else cancelAnimationFrame(this.frame);
@@ -840,6 +866,7 @@ export class Globe {
   private animate = (): void => {
     if (!this.active) return;
     this.frame = requestAnimationFrame(this.animate);
+    if (this.contextLost) return;
     const elapsed = this.animationClock.getDelta();
     const delta = Math.min(elapsed, 0.05);
     if (this.focusAnimation) {
@@ -918,8 +945,14 @@ export class Globe {
       this.host.dataset.tileBytes = String(this.imagery.metrics.tileBytes);
       this.host.dataset.tileUploads = String(this.imagery.metrics.uploads);
       this.host.dataset.rasterRatio = String(this.renderer.getPixelRatio());
+      this.host.dataset.cameraDistance = this.camera.position.length().toFixed(4);
     }
     this.renderer.render(this.scene, this.camera);
+    if (this.restoringContext) {
+      this.restoringContext = false;
+      this.host.dataset.contextState = "ready";
+      this.host.dispatchEvent(new CustomEvent("globe-context-restored"));
+    }
     // Project against the same camera matrices used for this rendered frame.
     // Dimensions stay cached; throttling projection made labels lag the globe.
     this.positionLabels();

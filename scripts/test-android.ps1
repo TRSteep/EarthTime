@@ -1,6 +1,7 @@
-param([string]$Device='emulator-5556', [string]$AndroidSdk="$env:USERPROFILE/AppData/Local/Android/Sdk", [string]$JavaHome='C:/Program Files/Android/Android Studio/jbr')
+param([string]$Device='emulator-5556', [string]$AndroidSdk="$env:USERPROFILE/AppData/Local/Android/Sdk", [string]$JavaHome='C:/Program Files/Android/Android Studio/jbr', [ValidateSet('full','upgrade-seed','upgrade-check')][string]$Scenario='full')
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
+. "$PSScriptRoot/android-signing.ps1"
 $env:JAVA_HOME=$JavaHome
 $tools="$AndroidSdk/build-tools/36.0.0"
 $jar="$AndroidSdk/platforms/android-36/android.jar"
@@ -14,11 +15,8 @@ function Check { if ($LASTEXITCODE -ne 0) { throw 'Android test command failed' 
 Push-Location "$out/dex"
 try { & "$tools/aapt.exe" add "$out/unsigned.apk" classes.dex; Check } finally { Pop-Location }
 & "$tools/zipalign.exe" -f 4 "$out/unsigned.apk" "$out/aligned.apk"; Check
-try {
- $env:EARTHTIME_KEY_PASSWORD=[IO.File]::ReadAllText((Join-Path $PWD '.cache/android/signing.txt'))
- & "$tools/apksigner.bat" sign --ks .cache/android/release.jks --ks-key-alias earthtime --ks-pass env:EARTHTIME_KEY_PASSWORD --out "$out/test.apk" "$out/aligned.apk"; Check
-} finally { $env:EARTHTIME_KEY_PASSWORD=$null }
+Invoke-EarthTimeSign -InputApk "$out/aligned.apk" -OutputApk "$out/test.apk" -Tools $tools -JavaHome $JavaHome -Root $PWD.Path
 & "$AndroidSdk/platform-tools/adb.exe" -s $Device install -r "$out/test.apk"; Check
-$result=& "$AndroidSdk/platform-tools/adb.exe" -s $Device shell am instrument -w org.trsteep.earthtime.test/.Smoke
+$result=& "$AndroidSdk/platform-tools/adb.exe" -s $Device shell am instrument -w -e scenario $Scenario org.trsteep.earthtime.test/.Smoke
 $result | Tee-Object .cache/android/test-result.txt
 if (($result -join "`n") -notmatch 'PASS:') { throw 'Android smoke test failed' }

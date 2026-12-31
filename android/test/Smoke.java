@@ -9,7 +9,8 @@ import java.util.concurrent.*;
 public class Smoke extends Instrumentation {
  private WebView web;
  private float[] labelPair;
- @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+ private String scenario="full";
+ @Override public void onCreate(Bundle args) { super.onCreate(args); if(args!=null)scenario=args.getString("scenario","full"); start(); }
  private String js(String code) throws Exception {
   CountDownLatch latch=new CountDownLatch(1); String[] value={null};
   runOnMainSync(() -> web.evaluateJavascript(code, result -> {value[0]=result; latch.countDown();}));
@@ -17,6 +18,10 @@ public class Smoke extends Instrumentation {
   return value[0];
  }
  private void check(String code) throws Exception { if (!"true".equals(js(code))) throw new Exception("Failed: "+code+" => "+js(code)); }
+ private void await(String code) throws Exception {
+  for(int i=0;i<120;i++){if("true".equals(js(code)))return;Thread.sleep(500);}
+  throw new Exception("Timed out: "+code+" => "+js(code)+" state="+js("JSON.stringify({reloading:window.__reloading,status:document.getElementById('load-status')?.textContent,hidden:document.getElementById('load-status')?.hidden})"));
+ }
  private void tap(String id) throws Exception {
   org.json.JSONArray point=new org.json.JSONArray(js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()"));
   int[] location=new int[2];runOnMainSync(()->web.getLocationOnScreen(location));
@@ -25,6 +30,10 @@ public class Smoke extends Instrumentation {
   MotionEvent press=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,x,y,0);press.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(press);press.recycle();Thread.sleep(50);
   MotionEvent release=MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y,0);release.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(release);release.recycle();
  }
+ private void capture(Activity activity,String filename) throws Exception {
+  android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
+  if(image!=null){try(java.io.FileOutputStream file=new java.io.FileOutputStream(new java.io.File(activity.getExternalFilesDir(null),filename))){image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);}image.recycle();}
+ }
  private void multi(long down, int action, float distance, int count) {
   MotionEvent.PointerProperties[] props=new MotionEvent.PointerProperties[count];
   MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[count];
@@ -32,6 +41,7 @@ public class Smoke extends Instrumentation {
    props[i]=new MotionEvent.PointerProperties(); props[i].id=i; props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
    coords[i]=new MotionEvent.PointerCoords(); coords[i].x=web.getWidth()*.5f+(i==0?-distance:distance); coords[i].y=web.getHeight()*.35f; if(labelPair!=null){coords[i].x=labelPair[i*2]+(i==0?-1:1)*(distance-web.getWidth()*.1f);coords[i].y=labelPair[i*2+1];}
    coords[i].pressure=1; coords[i].size=1;
+   if(i==2){coords[i].x=web.getWidth()*.5f;coords[i].y=web.getHeight()*.48f;}
   }
   MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,count,props,coords,0,0,1,1,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
   sendPointerSync(event); event.recycle();
@@ -45,6 +55,22 @@ public class Smoke extends Instrumentation {
    boolean ready=false;
    for(int i=0;i<90;i++) { Thread.sleep(1000); if("true".equals(js("!!document.getElementById('load-status')?.hidden"))) {ready=true;break;} }
    if(!ready) throw new Exception("Assets did not load: "+js("document.body.innerText"));
+   if(scenario.equals("upgrade-seed")){
+    check("(document.getElementById('reaction-speed').value='0.55',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),localStorage.getItem('earthtime.reaction')==='0.55')");
+    js("if(document.getElementById('keep-awake').checked)document.getElementById('keep-awake').click();if(document.getElementById('sunlight').checked)document.getElementById('sunlight-tool').click()");
+    check("!document.getElementById('keep-awake').checked && !document.getElementById('sunlight').checked");
+    Thread.sleep(2000); // Allow WebView's backing store to flush before instrumentation exits.
+    result.putString("stream","PASS: upgrade settings seeded in Android 1.2.1\n");finish(Activity.RESULT_OK,result);return;
+   }
+   if(scenario.equals("upgrade-check")){
+    check("document.querySelector('.version').textContent==='Android 1.2.2'");
+    android.util.Log.i("EarthTimeTest","upgradePreferences="+js("JSON.stringify({speed:document.getElementById('reaction-speed').value,awake:document.getElementById('keep-awake').checked,sunlight:document.getElementById('sunlight').checked,legacy:localStorage.getItem('earthtime.reaction'),saved:localStorage.getItem('earthtime.reaction.v2')})"));
+    check("document.getElementById('reaction-speed').value==='0.55'");
+    check("!document.getElementById('keep-awake').checked");
+    check("!document.getElementById('sunlight').checked");
+    check("(document.getElementById('reaction-reset').click(),localStorage.getItem('earthtime.reaction')===null && JSON.parse(localStorage.getItem('earthtime.reaction.v2')).source==='default')");
+    result.putString("stream","PASS: Android 1.2.1 to 1.2.2 update retains user settings and resets legacy speed\n");finish(Activity.RESULT_OK,result);return;
+   }
    String previewMs=js("document.getElementById('globe').dataset.previewMs");
    boolean backgroundReady=false;
    for(int i=0;i<120;i++){if("true".equals(js("!document.getElementById('terrain-detail').disabled && document.getElementById('globe').dataset.baseReady==='true' && document.getElementById('globe').dataset.nightReady==='true' && document.getElementById('globe').dataset.cloudsReady==='true'"))){backgroundReady=true;break;}Thread.sleep(500);}
@@ -73,8 +99,22 @@ public class Smoke extends Instrumentation {
    labelPair=null;
    check("window.__labelTouches.length===2 && window.__labelTouches[0]===true");
    if(!selectedBefore.equals(js("document.getElementById('selected-name').textContent")))throw new Exception("Label pinch selected a city");
+   // A third finger must not leave the two remaining fingers in NONE state.
+   long tripleDown=SystemClock.uptimeMillis();
+   multi(tripleDown,MotionEvent.ACTION_DOWN,web.getWidth()*.1f,1);
+   multi(tripleDown,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.1f,2);
+   multi(tripleDown,MotionEvent.ACTION_POINTER_DOWN|(2<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.1f,3);
+   multi(tripleDown,MotionEvent.ACTION_POINTER_UP|(2<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.1f,3);
+   Thread.sleep(700);
+   double tripleBefore=Double.parseDouble(js("Number(document.getElementById('globe').dataset.cameraDistance)"));
+   for(int i=1;i<=8;i++){multi(tripleDown,MotionEvent.ACTION_MOVE,web.getWidth()*(.1f+.008f*i),2);Thread.sleep(16);}
+   multi(tripleDown,MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),web.getWidth()*.164f,2);
+   multi(tripleDown,MotionEvent.ACTION_UP,web.getWidth()*.164f,1);
+   Thread.sleep(700);
+   if(!(Double.parseDouble(js("Number(document.getElementById('globe').dataset.cameraDistance)"))<tripleBefore-.1))throw new Exception("Native three-to-two pinch did not resume");
    check("document.getElementById('sunlight').checked");
    check("document.getElementById('reaction-speed').value==='1.15'");
+   check("localStorage.getItem('earthtime.reaction.v2')===null && localStorage.getItem('earthtime.reaction')===null && localStorage.getItem('earthtime.awake')===null");
    check("EarthTimeAndroid.timezone()!=='Asia/Yekaterinburg' || document.getElementById('selected-name').textContent==='Уфа'");
    check("document.getElementById('keep-awake').checked");
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
@@ -137,7 +177,7 @@ public class Smoke extends Instrumentation {
    check("(document.querySelector('[data-panel=settings]').click(),document.documentElement.dataset.panel==='settings')");
    check("(document.getElementById('sunlight-tool').click(),!document.getElementById('sunlight').checked && document.getElementById('sunlight-tool').getAttribute('aria-pressed')==='false')");
    check("(document.getElementById('sunlight-tool').click(),!document.getElementById('solar-options').hidden)");
-   check("(document.getElementById('reaction-speed').value='0.3',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),localStorage.getItem('earthtime.reaction')==='0.3')");
+   check("(document.getElementById('reaction-speed').value='0.3',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),JSON.parse(localStorage.getItem('earthtime.reaction.v2')).source==='user' && JSON.parse(localStorage.getItem('earthtime.reaction.v2')).value===0.3)");
    check("(document.getElementById('keep-awake').click(),!document.getElementById('keep-awake').checked)");
    Thread.sleep(300);
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)!=0) throw new Exception("Keep awake disable failed");
@@ -153,10 +193,42 @@ public class Smoke extends Instrumentation {
    check("(document.getElementById('labels').click(),[...document.querySelectorAll('.city-label')].every(label=>label.hidden))");
    js("document.getElementById('labels').click()");Thread.sleep(200);
    check("document.querySelectorAll('.city-label:not([hidden])').length>0");
-   android.graphics.Bitmap capture=getUiAutomation().takeScreenshot();
-   if(capture!=null){try(java.io.FileOutputStream file=new java.io.FileOutputStream(new java.io.File(activity.getExternalFilesDir(null),"qa-closeup.png"))){capture.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);}capture.recycle();}
+   // A native touch interrupts an ongoing flight before the controller sees it.
+   js("window.__flightTouch=false;document.getElementById('globe').addEventListener('pointerdown',()=>window.__flightTouch=true,{once:true,capture:true});document.querySelector('.city-row').click()");
+   down=SystemClock.uptimeMillis();
+   sendPointerSync(MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,width*.5f,height*.35f,0));
+   Thread.sleep(350);
+   check("window.__flightTouch");
+   js("window.__held=[...document.querySelectorAll('.city-label')].map(e=>[new DOMMatrixReadOnly(e.style.transform).m41,new DOMMatrixReadOnly(e.style.transform).m42])");
+   Thread.sleep(1200);
+   check("[...document.querySelectorAll('.city-label')].every((e,i)=>{const m=new DOMMatrixReadOnly(e.style.transform),p=window.__held[i];return Math.hypot(m.m41-p[0],m.m42-p[1])<0.05})");
+   sendPointerSync(MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,width*.5f,height*.35f,0));
+   // Exercise real WebGL context loss, recovery and first restored render twice.
+   check("(window.__gl=document.querySelector('#globe canvas').getContext('webgl2'),window.__lose=__gl.getExtension('WEBGL_lose_context'),!!__lose)");
+   for(int cycle=0;cycle<2;cycle++){
+    js("__lose.loseContext()");await("__gl.isContextLost() && document.getElementById('globe').dataset.contextState==='lost' && !document.getElementById('load-status').hidden");
+    js("__lose.restoreContext()");await("!__gl.isContextLost() && document.getElementById('globe').dataset.contextState==='ready' && document.getElementById('load-status').hidden");
+    check("!document.getElementById('globe').dataset.shaderError");
+    check("__gl.getError()===__gl.NO_ERROR");
+    js("window.__restoredPixel=null;requestAnimationFrame(()=>{const p=new Uint8Array(4);__gl.readPixels(Math.floor(__gl.drawingBufferWidth/2),Math.floor(__gl.drawingBufferHeight/2),1,1,__gl.RGBA,__gl.UNSIGNED_BYTE,p);window.__restoredPixel=Array.from(p)})");
+    await("window.__restoredPixel?.[3]>200 && window.__restoredPixel.slice(0,3).reduce((a,b)=>a+b,0)>10");
+   }
+   // Reload with saved settings, then verify explicit reset and legacy migration.
+   Thread.sleep(1500); // Let Android's compositor present the restored WebGL/DOM frame.
+   check("document.getElementById('load-status').hidden");
+   capture(activity,"qa-recovery.png");
+   js("window.__reloading=true;location.reload()");await("!window.__reloading && !!document.getElementById('load-status')?.hidden");
+   check("document.getElementById('reaction-speed').value==='0.3' && !document.getElementById('keep-awake').checked");
+   check("(document.getElementById('reaction-reset').click(),document.getElementById('reaction-speed').value==='1.15' && JSON.parse(localStorage.getItem('earthtime.reaction.v2')).source==='default')");
+   js("window.__reloading=true;location.reload()");await("!window.__reloading && !!document.getElementById('load-status')?.hidden");
+   check("document.getElementById('reaction-speed').value==='1.15'");
+   js("localStorage.removeItem('earthtime.reaction.v2');localStorage.setItem('earthtime.reaction','0.55');window.__reloading=true;location.reload()");
+   await("!window.__reloading && !!document.getElementById('load-status')?.hidden");
+   check("document.getElementById('reaction-speed').value==='0.55' && !document.getElementById('reaction-reset').disabled");
+   check("(document.getElementById('reaction-reset').click(),localStorage.getItem('earthtime.reaction')===null && document.getElementById('reaction-speed').value==='1.15')");
+   capture(activity,"qa-closeup.png");
    android.util.Log.i("EarthTimeTest","finalMetrics="+js("JSON.stringify(document.getElementById('globe').dataset)"));
-   result.putString("stream","PASS: drag stops auto-rotate, pinch preserves it, touch stop clears highlight, frame-synchronous labels, progressive preview, KTX2 compression, offline tiles/cache budget, worker terrain LOD, label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
+   result.putString("stream","PASS: repeated WebGL recovery, flight interruption, preference reload/reset/legacy preservation, drag stops auto-rotate, pinch preserves it, touch stop clears highlight, frame-synchronous labels, progressive preview, KTX2 compression, offline tiles/cache budget, worker terrain LOD, label+canvas pinch, foreign-pointer regression, offline/WebGL, 57 places/Ufa, live clock, touch/pinch with autorotate, stable viewport, fullscreen/back, reaction setting, daylight toolbar/default, native keep-awake default/toggle, non-overlapping labels\n");
    finish(Activity.RESULT_OK,result);
   } catch(Exception e) { result.putString("stream","FAIL: "+e.toString()+"\n");finish(Activity.RESULT_CANCELED,result); }
  }

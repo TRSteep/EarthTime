@@ -39,3 +39,7 @@
 .interaction-settings input[type=range] { width:100%; }
 
 .phone.immersive .selected-city { display:none; }
+
+.interaction-settings button { border:1px solid #29404b; border-radius:8px; padding:10px 14px; background:#102632; color:#b0c4ce; font:inherit; cursor:pointer; }
+.interaction-settings button:disabled { opacity:.5; cursor:default; }
+.interaction-settings small { color:#899eae; line-height:1.5; }

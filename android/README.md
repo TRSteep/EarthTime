@@ -4,11 +4,13 @@
 
 Сборка в PowerShell из корня: `scripts/build-android.ps1`. Нужны Node 22.12+, frontend зависимости (`cd frontend; pnpm install --frozen-lockfile`), JDK и Android SDK platforms/android-36, build-tools/36.0.0. Параметры `-AndroidSdk`, `-JavaHome` задают пути.
 
-Результат — `build/android/EarthTime-Android-1.2.1.apk` и SHA256SUMS.txt. Ключ подписи создаётся при первой сборке в игнорируемой `.cache/android/release.jks`; пароль — `.cache/android/signing.txt`. Сохраните оба файла в резервной копии для совместимых обновлений. Не публикуйте их.
+Результат — `build/android/EarthTime-Android-1.2.2.apk` и SHA256SUMS.txt. Сборка использует прежний ключ из `%LOCALAPPDATA%/EarthTime/signing/release.jks`, пароль защищён Windows DPAPI в `password.dpapi`. Можно указать другой каталог через `EARTHTIME_SIGNING_DIR`. Однократный перенос старых файлов из `.cache/android` — `scripts/migrate-android-signing.ps1`: проверяется сертификат, копия ключа и расшифровка пароля, затем удаляются два исходных файла. Сборка никогда не генерирует новый release-ключ и сверяет сертификат с `android/signing-cert.sha256`.
+
+Храните отдельную зашифрованную резервную копию keystore и его исходного пароля. DPAPI-файл привязан к учётной записи Windows: простого переноса на другой компьютер недостаточно для восстановления. Перенос из кеша защищает от очистки кеша, но не от потери диска или профиля Windows. Ключи и пароли не должны попадать в Git или релизы.
 
 Тест: установите APK на отдельный эмулятор, отключите на нём Wi-Fi/мобильную сеть и выполните `scripts/test-android.ps1 -Device emulator-5556`. Тестовый APK подписывается тем же ключом, устанавливается отдельно и запускает инструментальные проверки реального WebView. Desktop Go/Wails используется отдельно; на Android часы обслуживает Intl в WebView.
 
-## Изображения и производительность, 1.2.1
+## Изображения и производительность, 1.2.2
 
 В Git включён готовый автономный пакет `frontend/public/imagery`: JPEG-превью 1024×512,
 база KTX2 4096×2048, ночной слой 4096×2048, облака 2048×1024, 160 тайлов двух
@@ -40,7 +42,14 @@
 
 Тестовые метрики (не элементы пользовательского интерфейса): `#globe.dataset`
 содержит previewMs, terrainMs, terrainVertices, tileCount, tileBytes, tileUploads,
-gpuCompression и rasterRatio. Инструментальный тест проверяет офлайн-пакет,
-фоновую загрузку и кеш, затем сохраняет `qa-closeup.png` в external files приложения.
+gpuCompression, rasterRatio и cameraDistance. Инструментальный тест проверяет офлайн-пакет,
+фоновую загрузку и кеш, восстановление WebGL и перезагрузку настроек. Снимки
+`qa-recovery.png` и `qa-closeup.png` сохраняются в external files приложения.
 Для проверок значений по умолчанию нужны чистые данные тестового приложения;
 тест пояса Уфы выполнялся с `cmd alarm set-timezone Asia/Yekaterinburg`.
+
+Для проверки обновления: установите прежний APK 1.2.1, выполните тест с
+`-Scenario upgrade-seed`, установите новый APK через `adb install -r` без очистки
+данных и выполните `-Scenario upgrade-check`. Эти сценарии сохраняют и проверяют
+скорость 0.55, отключённое освещение и разрешение гашения экрана. Используйте
+отдельный тестовый эмулятор: полный сценарий ожидает исходные настройки.

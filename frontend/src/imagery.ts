@@ -5,7 +5,7 @@ import {
   visibleTiles,
   type ImageryLevel,
   type ImageryTile,
-} from "./imagery-lod";
+} from "./imagery-lod.ts";
 
 export const TILE_SLOTS = 12;
 // The same sampling function is shared by the land and zero-level ocean shell.
@@ -80,9 +80,13 @@ export class EarthImagery {
   private bytes = 0;
   private readonly budget = 48 * 1024 * 1024;
   private residentLimit = TILE_SLOTS;
+  private selectionDirty = true;
+  private selectionCamera: number[] = [];
+  private renderer: THREE.WebGLRenderer;
   readonly metrics = { readyTiles: 0, tileBytes: 0, inflight: 0, uploads: 0 };
 
-  constructor(private renderer: THREE.WebGLRenderer) {
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
     this.empty.needsUpdate = true;
     this.loader = new KTX2Loader()
       .setTranscoderPath("/basis/")
@@ -100,14 +104,41 @@ export class EarthImagery {
       manifest.gutter !== 4
     )
       throw new Error("Некорректный каталог изображений");
-    if (!this.disposed) this.levels = manifest.levels;
+    if (!this.disposed) {
+      this.levels = manifest.levels;
+      this.invalidateSelection();
+    }
+  }
+  invalidateSelection(): void {
+    this.selectionDirty = true;
   }
   setActive(value: boolean): void {
     this.active = value;
+    if (value) this.invalidateSelection();
   }
   update(camera: THREE.PerspectiveCamera, height: number, now: number): void {
     if (this.disposed || !this.active) return;
-    if (now - this.lastSelection > 180) {
+    const cameraState = [
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      camera.quaternion.x,
+      camera.quaternion.y,
+      camera.quaternion.z,
+      camera.quaternion.w,
+      ...camera.projectionMatrix.elements,
+      height,
+      this.renderer.getPixelRatio(),
+    ];
+    const cameraChanged = cameraState.some(
+      (value, index) => value !== this.selectionCamera[index],
+    );
+    if (
+      now - this.lastSelection > 180 &&
+      (this.selectionDirty || cameraChanged)
+    ) {
+      this.selectionDirty = false;
+      this.selectionCamera = cameraState;
       this.lastSelection = now;
       // Camera motion changes framebuffer resolution, not the tile request LOD.
       const qualityRatio = Math.max(
@@ -132,51 +163,54 @@ export class EarthImagery {
     // At most one compressed texture upload per animation frame.
     const upload = this.uploads.shift();
     if (upload) {
-      const size = textureBytes(upload.texture);
-      this.residentLimit = Math.max(
-        1,
-        Math.min(TILE_SLOTS, Math.floor(this.budget / size)),
-      );
       const priority = this.wanted.findIndex(
         (tile) => tile.id === upload.entry.tile.id,
       );
-      const victims = [...this.entries.values()]
-        .filter((entry) => entry.texture && entry !== upload.entry)
-        .sort(
-          (a, b) =>
-            Number(this.wanted.some((tile) => tile.id === a.tile.id)) -
-              Number(this.wanted.some((tile) => tile.id === b.tile.id)) ||
-            a.used - b.used,
-        );
-      while (
-        (this.bytes + size > this.budget || this.entries.size > 24) &&
-        victims.length
-      ) {
-        const victim = victims.shift()!;
-        if (
-          this.wanted.some((tile) => tile.id === victim.tile.id) &&
-          priority < 0
-        )
-          break;
-        victim.texture!.dispose();
-        this.bytes -= victim.bytes;
-        this.entries.delete(victim.tile.id);
-      }
-      if (priority < 0 || this.bytes + size > this.budget) {
+      // A stale result must not change budgets or evict a useful parent tile.
+      if (priority < 0) {
         upload.texture.dispose();
-        this.entries.delete(upload.entry.tile.id);
+        if (this.entries.get(upload.entry.tile.id) === upload.entry)
+          this.entries.delete(upload.entry.tile.id);
       } else {
-        upload.texture.anisotropy = Math.min(
-          8,
-          this.renderer.capabilities.getMaxAnisotropy(),
+        const size = textureBytes(upload.texture);
+        this.residentLimit = Math.max(
+          1,
+          Math.min(TILE_SLOTS, Math.floor(this.budget / size)),
         );
-        this.renderer.initTexture(upload.texture);
-        upload.entry.texture = upload.texture;
-        upload.entry.bytes = size;
-        upload.entry.readyAt = now;
-        upload.entry.used = now;
-        this.bytes += size;
-        this.metrics.uploads++;
+        this.wanted = this.wanted.slice(0, this.residentLimit);
+        const victims = [...this.entries.values()]
+          .filter((entry) => entry.texture && entry !== upload.entry)
+          .sort(
+            (a, b) =>
+              Number(this.wanted.some((tile) => tile.id === a.tile.id)) -
+                Number(this.wanted.some((tile) => tile.id === b.tile.id)) ||
+              a.used - b.used,
+          );
+        while (
+          (this.bytes + size > this.budget || this.entries.size > 24) &&
+          victims.length
+        ) {
+          const victim = victims.shift()!;
+          victim.texture!.dispose();
+          this.bytes -= victim.bytes;
+          this.entries.delete(victim.tile.id);
+        }
+        if (this.bytes + size > this.budget) {
+          upload.texture.dispose();
+          this.entries.delete(upload.entry.tile.id);
+        } else {
+          upload.texture.anisotropy = Math.min(
+            8,
+            this.renderer.capabilities.getMaxAnisotropy(),
+          );
+          this.renderer.initTexture(upload.texture);
+          upload.entry.texture = upload.texture;
+          upload.entry.bytes = size;
+          upload.entry.readyAt = now;
+          upload.entry.used = now;
+          this.bytes += size;
+          this.metrics.uploads++;
+        }
       }
     }
     const desired = this.wanted
