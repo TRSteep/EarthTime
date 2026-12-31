@@ -11,7 +11,7 @@ function Check { if ($LASTEXITCODE -ne 0) { throw 'Android test command failed' 
 & "$JavaHome/bin/javac.exe" -source 8 -target 8 -classpath $jar -d "$out/classes" android/test/Smoke.java; Check
 & "$JavaHome/bin/jar.exe" cf "$out/classes.jar" -C "$out/classes" .; Check
 & "$tools/d8.bat" --lib $jar --min-api 29 --output "$out/dex" "$out/classes.jar"; Check
-& "$tools/aapt.exe" package -f -M android/test/AndroidManifest.xml -I $jar -F "$out/unsigned.apk"; Check
+& "$tools/aapt.exe" package -f -M android/test/AndroidManifest.xml -I $jar -A android/test/assets -F "$out/unsigned.apk"; Check
 Push-Location "$out/dex"
 try { & "$tools/aapt.exe" add "$out/unsigned.apk" classes.dex; Check } finally { Pop-Location }
 & "$tools/zipalign.exe" -f 4 "$out/unsigned.apk" "$out/aligned.apk"; Check

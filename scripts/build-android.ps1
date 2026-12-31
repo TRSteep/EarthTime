@@ -31,8 +31,8 @@ Copy-Item frontend/dist/* "$out/assets/web" -Recurse -Force
 Push-Location "$out/dex"
 try { & "$tools/aapt.exe" add "$out/unsigned.apk" classes.dex; Check } finally { Pop-Location }
 & "$tools/zipalign.exe" -f -p 4 "$out/unsigned.apk" "$out/aligned.apk"; Check
-$apk=Join-Path $root 'build/android/EarthTime-Android-1.2.2.apk'
+$apk=Join-Path $root 'build/android/EarthTime-Android-1.2.3.apk'
 Invoke-EarthTimeSign -InputApk "$out/aligned.apk" -OutputApk $apk -Tools $tools -JavaHome $JavaHome -Root $root
 & "$tools/apksigner.bat" verify --verbose $apk; Check
 $hash=(Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  EarthTime-Android-1.2.2.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii
+"$hash  EarthTime-Android-1.2.3.apk" | Set-Content build/android/SHA256SUMS.txt -Encoding ascii

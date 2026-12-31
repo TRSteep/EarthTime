@@ -9,6 +9,8 @@ import type { TerrainReply } from "./terrain-worker";
 import { TERRAIN_ENABLED } from "./build";
 import { rotationSpeed } from "./interaction";
 import { DEFAULT_REACTION_SPEED } from "./preferences";
+import { GlobeLabels } from "./globe-labels";
+import { anchoredLabel, overlaps, type LabelRect } from "./label-layout";
 
 const vertexShader = `
   attribute float elevation;
@@ -83,7 +85,21 @@ export class Globe {
   private readonly ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
   private readonly labelLayer = document.createElement("div");
   private readonly markers: Marker[] = [];
-  private labelSizes = new WeakMap<HTMLElement, { w: number; h: number }>();
+  private readonly labelCandidates: {
+    marker: Marker;
+    index: number;
+    p: THREE.Vector3;
+    d: number;
+  }[] = [];
+  private readonly labelRenderer: GlobeLabels;
+  private readonly obstacleObserver: ResizeObserver;
+  private obstaclesDirty = true;
+  private obstacles: LabelRect[] = [];
+  private readonly obstacleElements = [
+    ...document.querySelectorAll<HTMLElement>(
+      ".masthead,.selected-city,.tools,.intro",
+    ),
+  ];
   private readonly observer: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private readonly screen = new THREE.Vector3();
@@ -365,6 +381,27 @@ export class Globe {
       this.labelLayer.append(label);
       this.markers.push({ city, position, dot, ring, label });
     }
+    this.labelRenderer = new GlobeLabels(
+      this.markers.map((marker) => marker.label),
+    );
+    this.markers.forEach((marker, index) =>
+      this.labelCandidates.push({
+        marker,
+        index,
+        p: new THREE.Vector3(),
+        d: 0,
+      }),
+    );
+    this.scene.add(this.labelRenderer.mesh);
+    this.host.dataset.labelRenderer = "webgl";
+    this.obstacleObserver = new ResizeObserver(
+      () => (this.obstaclesDirty = true),
+    );
+    for (const element of this.obstacleElements)
+      this.obstacleObserver.observe(element);
+    void document.fonts.ready.then(() => {
+      if (!this.disposed) this.labelRenderer.invalidate(true);
+    });
 
     const pointers = new Map<number, { x: number; y: number; city?: string }>();
     let gesture = false;
@@ -699,7 +736,11 @@ export class Globe {
       const city = byID.get(marker.city.id);
       if (city) {
         marker.city = city;
-        marker.label.children[1].textContent = city.time.slice(0, 5);
+        const time = city.time.slice(0, 5);
+        if (marker.label.children[1].textContent !== time) {
+          marker.label.children[1].textContent = time;
+          this.labelRenderer.invalidate();
+        }
       }
     }
   }
@@ -724,6 +765,7 @@ export class Globe {
       marker.dot.scale.setScalar(selected ? 1.5 : 1);
       if (selected && move) this.focus(marker.city.lat, marker.city.lon);
     }
+    this.labelRenderer?.invalidate();
   }
 
   setAutoRotate(enabled: boolean): void {
@@ -768,7 +810,10 @@ export class Globe {
     this.active = false;
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
+    this.obstacleObserver.disconnect();
     this.controls.dispose();
+    this.scene.remove(this.labelRenderer.mesh);
+    this.labelRenderer.dispose();
     this.scene.traverse((object) => {
       if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
         object.geometry.dispose();
@@ -809,7 +854,8 @@ export class Globe {
   }
 
   private resize(): void {
-    this.labelSizes = new WeakMap();
+    this.labelRenderer.invalidate(true);
+    this.obstaclesDirty = true;
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     if (!this.width || !this.height) return;
@@ -945,17 +991,21 @@ export class Globe {
       this.host.dataset.tileBytes = String(this.imagery.metrics.tileBytes);
       this.host.dataset.tileUploads = String(this.imagery.metrics.uploads);
       this.host.dataset.rasterRatio = String(this.renderer.getPixelRatio());
-      this.host.dataset.cameraDistance = this.camera.position.length().toFixed(4);
+      this.host.dataset.cameraDistance = this.camera.position
+        .length()
+        .toFixed(4);
+      this.host.dataset.labelAtlasBytes = String(this.labelRenderer.bytes);
     }
+    // Freeze the frame's camera before projection. Both cards and globe are
+    // submitted by this single render(), to the same canvas/framebuffer.
+    this.camera.updateMatrixWorld();
+    this.positionLabels();
     this.renderer.render(this.scene, this.camera);
     if (this.restoringContext) {
       this.restoringContext = false;
       this.host.dataset.contextState = "ready";
       this.host.dispatchEvent(new CustomEvent("globe-context-restored"));
     }
-    // Project against the same camera matrices used for this rendered frame.
-    // Dimensions stay cached; throttling projection made labels lag the globe.
-    this.positionLabels();
     const pulse = this.reducedMotion
       ? 1
       : 1 + Math.sin(performance.now() / 600) * 0.18;
@@ -966,66 +1016,52 @@ export class Globe {
   };
 
   private positionLabels(): void {
-    if (!this.labelsVisible) return;
-    type Rect = { x: number; y: number; w: number; h: number };
-    const occupied: Rect[] = [];
-    const candidates = this.markers
-      .map((marker) => {
-        const p = marker.position.clone().project(this.camera);
-        return { marker, p, d: p.x * p.x + p.y * p.y };
-      })
-      .sort((a, b) => a.d - b.d);
-    const host = this.host.getBoundingClientRect();
-    const obstacles = [
-      ...document.querySelectorAll<HTMLElement>(
-        ".masthead,.selected-city,.tools,.intro",
-      ),
-    ]
-      .filter(
-        (el) =>
-          el.getClientRects().length && getComputedStyle(el).display !== "none",
-      )
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        return {
-          x: r.left - host.left,
-          y: r.top - host.top,
-          w: r.width,
-          h: r.height,
-        };
-      });
-    const overlaps = (a: Rect, b: Rect) =>
-      a.x < b.x + b.w + 4 &&
-      a.x + a.w + 4 > b.x &&
-      a.y < b.y + b.h + 4 &&
-      a.y + a.h + 4 > b.y;
-    for (const { marker, p } of candidates) {
-      let size = this.labelSizes.get(marker.label);
-      if (!size) {
-        marker.label.hidden = false;
-        size = { w: marker.label.offsetWidth, h: marker.label.offsetHeight };
-        this.labelSizes.set(marker.label, size);
-      }
-      const { w, h } = size;
-      const x = Math.max(
-          0,
-          Math.min(this.width - w, (p.x * 0.5 + 0.5) * this.width + 10),
-        ),
-        y = Math.max(
-          0,
-          Math.min(this.height - h, (-p.y * 0.5 + 0.5) * this.height - h / 2),
-        );
-      const rect = { x, y, w, h };
+    const enabled = this.labelsVisible && this.width > 0 && this.height > 0;
+    this.labelRenderer.begin(enabled);
+    if (!enabled) return;
+    const occupied: LabelRect[] = [];
+    const candidates = this.labelCandidates;
+    for (const candidate of candidates) {
+      candidate.p.copy(candidate.marker.position).project(this.camera);
+      candidate.d =
+        candidate.p.x * candidate.p.x + candidate.p.y * candidate.p.y;
+    }
+    candidates.sort((a, b) => a.d - b.d || a.index - b.index);
+    if (this.obstaclesDirty) {
+      const host = this.host.getBoundingClientRect();
+      this.obstacles = this.obstacleElements
+        .filter(
+          (el) =>
+            el.getClientRects().length &&
+            getComputedStyle(el).display !== "none",
+        )
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            x: r.left - host.left,
+            y: r.top - host.top,
+            w: r.width,
+            h: r.height,
+          };
+        });
+      this.obstaclesDirty = false;
+    }
+    for (const { marker, index, p } of candidates) {
+      const { w, h } = this.labelRenderer.size(index);
+      const rect = anchoredLabel(p.x, p.y, this.width, this.height, w, h);
+      const { x, y } = rect;
       const visible =
         this.labelsVisible &&
-        marker.position.dot(this.camera.position.clone().sub(marker.position)) >
-          0 &&
+        marker.position.dot(this.camera.position) >
+          marker.position.lengthSq() &&
         p.z < 1 &&
         Math.abs(p.x) <= 1 &&
         Math.abs(p.y) <= 1 &&
-        ![...occupied, ...obstacles].some((other) => overlaps(rect, other));
+        !occupied.some((other) => overlaps(rect, other)) &&
+        !this.obstacles.some((other) => overlaps(rect, other));
       if (marker.label.hidden === visible) marker.label.hidden = !visible;
       if (visible) {
+        this.labelRenderer.place(index, rect, this.width, this.height);
         const transform = `translate3d(${x}px, ${y}px, 0px)`;
         if (marker.transform !== transform) {
           marker.label.style.transform = transform;
@@ -1034,5 +1070,6 @@ export class Globe {
         occupied.push(rect);
       }
     }
+    this.labelRenderer.end();
   }
 }

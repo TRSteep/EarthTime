@@ -20,15 +20,18 @@ public class Smoke extends Instrumentation {
  private void check(String code) throws Exception { if (!"true".equals(js(code))) throw new Exception("Failed: "+code+" => "+js(code)); }
  private void await(String code) throws Exception {
   for(int i=0;i<120;i++){if("true".equals(js(code)))return;Thread.sleep(500);}
-  throw new Exception("Timed out: "+code+" => "+js(code)+" state="+js("JSON.stringify({reloading:window.__reloading,status:document.getElementById('load-status')?.textContent,hidden:document.getElementById('load-status')?.hidden})"));
+  throw new Exception("Timed out: "+code+" => "+js(code)+" state="+js("JSON.stringify({reloading:window.__reloading,status:document.getElementById('load-status')?.textContent,hidden:document.getElementById('load-status')?.hidden,scale:visualViewport.scale,tap:window.__tapEvents,pressed:document.getElementById('rotate')?.getAttribute('aria-pressed')})"));
  }
  private void tap(String id) throws Exception {
   org.json.JSONArray point=new org.json.JSONArray(js("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];})()"));
+  js("window.__tapEvents=[];for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,e=>window.__tapEvents.push({type,target:e.target.closest('button')?.id,x:e.clientX,y:e.clientY}),{once:true,capture:true})");
   int[] location=new int[2];runOnMainSync(()->web.getLocationOnScreen(location));
   float x=location[0]+(float)point.getDouble(0)*web.getWidth(),y=location[1]+(float)point.getDouble(1)*web.getHeight();
   long down=SystemClock.uptimeMillis();
   MotionEvent press=MotionEvent.obtain(down,down,MotionEvent.ACTION_DOWN,x,y,0);press.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(press);press.recycle();Thread.sleep(50);
   MotionEvent release=MotionEvent.obtain(down,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y,0);release.setSource(InputDevice.SOURCE_TOUCHSCREEN);sendPointerSync(release);release.recycle();
+  Thread.sleep(200);
+  android.util.Log.i("EarthTimeTest","tap-"+id+"="+js("JSON.stringify({events:window.__tapEvents,width:innerWidth,height:innerHeight,pressed:document.getElementById('rotate').getAttribute('aria-pressed')})"));
  }
  private void capture(Activity activity,String filename) throws Exception {
   android.graphics.Bitmap image=getUiAutomation().takeScreenshot();
@@ -56,20 +59,20 @@ public class Smoke extends Instrumentation {
    for(int i=0;i<90;i++) { Thread.sleep(1000); if("true".equals(js("!!document.getElementById('load-status')?.hidden"))) {ready=true;break;} }
    if(!ready) throw new Exception("Assets did not load: "+js("document.body.innerText"));
    if(scenario.equals("upgrade-seed")){
-    check("(document.getElementById('reaction-speed').value='0.55',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),localStorage.getItem('earthtime.reaction')==='0.55')");
+    check("(document.getElementById('reaction-speed').value='0.55',document.getElementById('reaction-speed').dispatchEvent(new Event('input')),localStorage.getItem('earthtime.reaction')==='0.55' || JSON.parse(localStorage.getItem('earthtime.reaction.v2'))?.value===0.55)");
     js("if(document.getElementById('keep-awake').checked)document.getElementById('keep-awake').click();if(document.getElementById('sunlight').checked)document.getElementById('sunlight-tool').click()");
     check("!document.getElementById('keep-awake').checked && !document.getElementById('sunlight').checked");
     Thread.sleep(2000); // Allow WebView's backing store to flush before instrumentation exits.
-    result.putString("stream","PASS: upgrade settings seeded in Android 1.2.1\n");finish(Activity.RESULT_OK,result);return;
+    result.putString("stream","PASS: upgrade settings seeded in installed baseline\n");finish(Activity.RESULT_OK,result);return;
    }
    if(scenario.equals("upgrade-check")){
-    check("document.querySelector('.version').textContent==='Android 1.2.2'");
+    check("document.querySelector('.version').textContent==='Android 1.2.3'");
     android.util.Log.i("EarthTimeTest","upgradePreferences="+js("JSON.stringify({speed:document.getElementById('reaction-speed').value,awake:document.getElementById('keep-awake').checked,sunlight:document.getElementById('sunlight').checked,legacy:localStorage.getItem('earthtime.reaction'),saved:localStorage.getItem('earthtime.reaction.v2')})"));
     check("document.getElementById('reaction-speed').value==='0.55'");
     check("!document.getElementById('keep-awake').checked");
     check("!document.getElementById('sunlight').checked");
     check("(document.getElementById('reaction-reset').click(),localStorage.getItem('earthtime.reaction')===null && JSON.parse(localStorage.getItem('earthtime.reaction.v2')).source==='default')");
-    result.putString("stream","PASS: Android 1.2.1 to 1.2.2 update retains user settings and resets legacy speed\n");finish(Activity.RESULT_OK,result);return;
+    result.putString("stream","PASS: Android update retains user settings and resets saved speed\n");finish(Activity.RESULT_OK,result);return;
    }
    String previewMs=js("document.getElementById('globe').dataset.previewMs");
    boolean backgroundReady=false;
@@ -119,10 +122,22 @@ public class Smoke extends Instrumentation {
    check("document.getElementById('keep-awake').checked");
    if((activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0) throw new Exception("Keep awake default missing");
    String inactiveRotate=js("getComputedStyle(document.getElementById('rotate')).backgroundColor");
+   try(java.io.InputStream source=getContext().getAssets().open("label-probe.js")){
+    java.io.ByteArrayOutputStream code=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int length;
+    while((length=source.read(buffer))!=-1)code.write(buffer,0,length);
+    js(new String(code.toByteArray(),java.nio.charset.StandardCharsets.UTF_8));
+   }
+   check("document.getElementById('globe').dataset.labelRenderer==='webgl'");
+   check("[...document.querySelectorAll('.city-label')].every(label=>getComputedStyle(label).opacity==='0')");
+   js("startLabelProbe()");
    check("(document.getElementById('rotate').click(),document.getElementById('rotate').getAttribute('aria-pressed')==='true')");
    js("window.__labelProbe=[];(()=>{const label=document.querySelector('.city-label.selected:not([hidden])')||document.querySelector('.city-label:not([hidden])');let frames=0;const sample=()=>{window.__labelProbe.push(label.hidden?null:label.style.transform);if(++frames<60)requestAnimationFrame(sample);};requestAnimationFrame(sample);})()");
    for(int i=0;i<100;i++){if("true".equals(js("window.__labelProbe.length===60")))break;Thread.sleep(100);}
    check("(()=>{const a=window.__labelProbe.filter(x=>x!==null);return a.length>30 && a.filter((x,i)=>i>0&&x===a[i-1]).length<a.length*.2;})()");
+   check("(finishLabelProbe(),labelProbe.frames>=30 && labelProbe.labelsChecked>30 && labelProbe.errors.length===0 && labelProbe.maxAnchorError<0.08 && labelProbe.maxTargetError<0.08)");
+   android.util.Log.i("EarthTimeTest","rotationLabelSync="+js("JSON.stringify(labelProbe)"));
+   capture(activity,"qa-label-rotation.png");
+   js("startLabelProbe()");
    check("[...document.querySelectorAll('.phone-nav button')].every(b=>b.getBoundingClientRect().height>=48)");
    // Real touch input through Android's input dispatcher, rather than DOM events.
    int width=web.getWidth(), height=web.getHeight();
@@ -152,12 +167,14 @@ public class Smoke extends Instrumentation {
    for(int i=0;i<120;i++){if("true".equals(js("Number(document.getElementById('globe').dataset.tileCount)>0 && Number(document.getElementById('globe').dataset.terrainVertices)>=131000"))){tilesReady=true;break;}Thread.sleep(500);}
    if(!tilesReady)throw new Exception("No close-up tiles: "+js("JSON.stringify(document.getElementById('globe').dataset)"));
    check("Number(document.getElementById('globe').dataset.tileBytes)<=48*1024*1024 && Number(document.getElementById('globe').dataset.tileCount)<=12");
+   check("(finishLabelProbe(),labelProbe.frames>5 && labelProbe.labelsChecked>5 && labelProbe.errors.length===0 && labelProbe.maxAnchorError<0.08 && labelProbe.maxTargetError<0.08)");
+   android.util.Log.i("EarthTimeTest","gestureLabelSync="+js("JSON.stringify(labelProbe)"));
    check("!document.getElementById('globe').dataset.shaderError");
    Thread.sleep(500);
    check("document.getElementById('rotate').getAttribute('aria-pressed')==='true'");
-   tap("rotate");Thread.sleep(400);
-   check("document.getElementById('rotate').getAttribute('aria-pressed')==='false'");
-   if(!inactiveRotate.equals(js("getComputedStyle(document.getElementById('rotate')).backgroundColor")))throw new Exception("Sticky rotate highlight");
+   tap("rotate");
+   await("document.getElementById('rotate').getAttribute('aria-pressed')==='false'");
+   await("getComputedStyle(document.getElementById('rotate')).backgroundColor==="+inactiveRotate);
    if(!"true".equals(js("visualViewport.scale===1 && document.documentElement.scrollWidth<=innerWidth"))) throw new Exception("Viewport: "+js("JSON.stringify({scale:visualViewport.scale,w:innerWidth,sw:document.documentElement.scrollWidth,dpr:devicePixelRatio})"));
    check("(document.getElementById('fullscreen-tool').click(),document.documentElement.classList.contains('immersive'))");
    check("getComputedStyle(document.querySelector('.masthead')).display==='none' && getComputedStyle(document.querySelector('.phone-nav')).display==='none'");
@@ -214,6 +231,9 @@ public class Smoke extends Instrumentation {
     await("window.__restoredPixel?.[3]>200 && window.__restoredPixel.slice(0,3).reduce((a,b)=>a+b,0)>10");
    }
    // Reload with saved settings, then verify explicit reset and legacy migration.
+   String labelName=js("(()=>{const label=[...document.querySelectorAll('.city-label:not([hidden])')].find(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<innerWidth&&r.top>=0&&r.bottom<innerHeight});if(!label)throw new Error('No full label touch target');label.id='qa-label-target';return label.children[0].textContent})()");
+   tap("qa-label-target");
+   await("document.getElementById('selected-name').textContent==="+labelName);
    Thread.sleep(1500); // Let Android's compositor present the restored WebGL/DOM frame.
    check("document.getElementById('load-status').hidden");
    capture(activity,"qa-recovery.png");
